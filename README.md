@@ -35,10 +35,17 @@ A VRChat Embodied Digital Being companion that runs on an Alt VRChat account—s
 - **Dashboard & Chat Slash Commands:** `/help`, `/idle`, `/wake`, `/stats`, `/restart`, `/sit`, `/lay`, `/stand`, `/lore <personality>`
 
 ### Audio Routing & Two-PC Setup (Ear Input vs. Voice Input)
-In **Personality & Subsystems**, you can configure two independent audio inputs:
+In **Personality & Subsystems**, you can configure two independent audio inputs along with TTS virtual mic output:
+
 * **Ear Input (VRChat Audio Monitor):** Captures in-world VRChat audio so your companion hears players around them.
   * **Linux (PipeWire / `qpwgraph`):** Route Alt VRChat's audio output into `Alt_Ears_Sink` and select **`Alt_Ears_Sink.monitor`**.
   * **Windows (VB-Cable / Virtual Audio):** Route Alt VRChat's playback output to a virtual cable and select **`CABLE Output (VB-Audio Virtual Cable)`**.
-  * **Pro Tip (Proximity Hearing):** Turn on **Earmuff Mode** (`2m–4m`) in Alt VRChat's Quick Menu so they only hears players standing close to them instead of across the map.
+  * **Pro Tip (Proximity Hearing):** Turn on **Earmuff Mode** (`2m–4m`) in Alt VRChat's Quick Menu so they only hear players standing close to them instead of across the map.
+
+* **Speaking Into VRChat (`TTS Output` -> Virtual Mic):** Routes your companion's generated voice into Alt VRChat's microphone.
+  * **Linux (PipeWire / `qpwgraph`):** `voice.py` plays TTS audio into `Alt_Virtual_Mic`, and Alt VRChat's in-game microphone is set to **`Alt_Virtual_Mic.monitor`**.
+  * **Windows (VB-Cable / VoiceMeeter):** Route `voice.py` TTS playback directly into **`CABLE Input (VB-Audio Virtual Cable)`** (via Windows Volume Mixer or a dedicated TTS output selector) and set Alt VRChat's in-game microphone to **`CABLE Output (VB-Audio Virtual Cable)`**.
+
 * **Voice Input (Microphone):** Optional secondary input if you want to speak directly into a physical mic on the same PC.
-  * **Dedicated Second PC / Isolated Setup:** If you run your companion on a separate computer or don't want a live room mic picking up background noise, set **Voice Input** to **`Auto`** (or a muted dummy virtual input) so she listens exclusively through **Ear Input**.
+  * **Dedicated Second PC / Isolated Setup:** If you run your companion on a separate computer or don't want a live room mic picking up background noise, set **Voice Input** to **`Auto`** (or a muted dummy virtual input) so they listen exclusively through **Ear Input**.
+
