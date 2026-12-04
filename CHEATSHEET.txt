@@ -1,0 +1,45 @@
+=== COMPANION VOICE & CHAT COMMANDS ===
+  /help              - Show all available slash commands in dashboard
+  /stats             - Display live RAM usage, tracking status, and active mode
+  follow / follow me - Stand up, exit stay mode, and follow your target color
+  stay / stay here   - Stop walking and hold current spot
+  sit / sit down     - Pause tracking and sit down (GoGo Loco / Desktop fallback)
+  lay / lay down     - Pause tracking and lay down (GoGo Loco / Desktop fallback)
+  stand / stand up   - Stand back up cleanly without walking yet
+  /180               - Turn around 180 degrees
+  can i pet you?     - Sit still for 18s and wait for headpats (reacts if petted or ignored!)
+  pick that up / grab   - Pick up nearby item (Desktop click / VR grip)
+  drop it / let go      - Drop held item
+  interact / press that - Interact with nearby button or switch
+  peace sign / thumbs up / point / finger gun - Trigger hand gestures
+  what do you see?   - Capture fresh HUD-free game view and describe what is in front
+  where are you?     - Capture fresh HUD-free view and describe current surroundings
+  /idle              - Put companion into low-power idle sleep mode
+  /wake              - Wake companion up from idle sleep mode
+  /lore <text>       - Update companion personality/lore live without restarting
+  (anything else)    - Chat normally with them
+
+=== HOT-RESTART SUBSYSTEMS (VOICE OR DASHBOARD) ===
+  /restart ears      - Or say "restart ears" (reconnects audio input/mic)
+  /restart vision    - Or say "restart vision" (resets target tracking & screen capture)
+  /restart voice     - Or say "restart voice" (refreshes TTS engine & voice output)
+  /restart brain     - Or say "restart brain" (unloads Ollama RAM/VRAM & reloads lore)
+  "restart all"      - Say "restart all" to reload all subsystems together
+
+=== QUICK LAUNCH & TERMINAL COMMANDS ===
+  Linux Launcher:   My_VRC_Companion.sh (double-click or ./My_VRC_Companion.sh)
+  Windows Launcher:  My_VRC_Companion.bat
+  Dashboard UI URL:  http://127.0.0.1:8765
+  venv/bin/python ui.py                         - Preview dashboard UI standalone
+  venv/bin/python main.py                       - Launch full v2.1 companion
+  systemctl --user restart pipewire wireplumber   - Restart Linux audio routing
+  pgrep -af "python|VRChat"                     - Check running AI & VRChat processes
+
+===  AUDIO ROUTING & TWO-PC SETUP (EAR INPUT VS. VOICE INPUT):
+ - Ear Input (VRChat Audio Monitor): Captures in-world VRChat audio.
+   * Linux: Route Alt VRChat output into Alt_Ears_Sink -> pick Alt_Ears_Sink.monitor
+   * Windows: Route Alt VRChat output to VB-Cable -> pick CABLE Output
+   * Proximity Tip: Turn on Earmuff Mode (2m-4m) in Alt VRChat Quick Menu so she only hears nearby players.
+ - Voice Input (Microphone): Optional secondary input for a physical mic on the same PC.
+   * Two-PC / Isolated Setup: Set Voice Input to Auto (or a muted dummy virtual input) so room noise never triggers her.
+

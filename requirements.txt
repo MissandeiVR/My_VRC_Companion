@@ -1,0 +1,12 @@
+opencv-python-headless
+numpy
+python-osc
+mss
+boto3
+edge-tts
+SpeechRecognition
+sounddevice
+psutil
+requests
+soundfile
+pyttsx3
