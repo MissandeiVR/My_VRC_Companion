@@ -3,14 +3,116 @@ import gc
 import sys
 import json
 import time
+import shutil
 import threading
 
+APP_VERSION = "2.1.1"
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
+ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+LORE_PATH = os.path.join(ROOT_DIR, "lore.txt")
+AVATARS_PATH = os.path.join(ROOT_DIR, "avatars.json")
+
+DEFAULT_CONFIG = {
+    "companion_name": "Missandei",
+    "user_name": "Creator",
+    "voice_engine": "auto",
+    "polly_voice": "Joanna",
+    "edge_voice": "en-US-AnaNeural",
+    "virtual_mic_sink": "Alt_Virtual_Mic",
+    "ear_device": "auto",
+    "mic_device": "auto",
+    "monitor_ears": False,
+    "monitor_tts": False,
+    "osc_send_port": 9000,
+    "osc_recv_port": 9001,
+    "max_ram_mb": 4096,
+    "low_ram_mode": False,
+}
+
+DEFAULT_LORE = (
+    "You are a friendly, expressive, curious VRChat digital companion. "
+    "Keep replies natural, warm, concise, and conversational.\n"
+)
+
+DEFAULT_AVATARS = {}
+
+
+def _bootstrap_workspace():
+    # 1. Auto-create user files only if missing (never overwrites customizations)
+    if not os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+                json.dump(DEFAULT_CONFIG, f, indent=2)
+        except Exception:
+            pass
+    else:
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                existing = json.load(f)
+            changed = False
+            for k, v in DEFAULT_CONFIG.items():
+                if k not in existing:
+                    existing[k] = v
+                    changed = True
+            if changed:
+                with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+                    json.dump(existing, f, indent=2)
+        except Exception:
+            pass
+
+    if not os.path.exists(LORE_PATH):
+        try:
+            with open(LORE_PATH, "w", encoding="utf-8") as f:
+                f.write(DEFAULT_LORE)
+        except Exception:
+            pass
+
+    if not os.path.exists(AVATARS_PATH):
+        try:
+            with open(AVATARS_PATH, "w", encoding="utf-8") as f:
+                json.dump(DEFAULT_AVATARS, f, indent=2)
+        except Exception:
+            pass
+
+    # 2. Dormant src/ watcher: inactive on v2.1.1; activates once v2.2 creates src/
+    src_dir = os.path.join(ROOT_DIR, "src")
+    if os.path.isdir(src_dir):
+        internal_modules = [
+            "main.py", "ui.py", "brain.py", "ears.py", "voice.py",
+            "follower.py", "hands.py", "actions.py", "commands.py", "requirements.txt"
+        ]
+        for fname in internal_modules:
+            root_file = os.path.join(ROOT_DIR, fname)
+            src_file = os.path.join(src_dir, fname)
+            if os.path.isfile(root_file):
+                try:
+                    if not os.path.isfile(src_file):
+                        shutil.move(root_file, src_file)
+                    else:
+                        os.remove(root_file)
+                except Exception:
+                    pass
+
+        for legacy in ("setup.bat", "setup.sh", "Setup_linux_audio.sh"):
+            legacy_path = os.path.join(ROOT_DIR, legacy)
+            if os.path.isfile(legacy_path):
+                try:
+                    os.remove(legacy_path)
+                except Exception:
+                    pass
+
+
+_bootstrap_workspace()
 
 import follower
 import commands
 import ui
+
 
 class _TeeLogger:
     def __init__(self, stream, log_file):
@@ -26,18 +128,14 @@ class _TeeLogger:
         self._stream.flush()
         self._log_file.flush()
 
-_log_fp = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "companion.log"), "w", encoding="utf-8")
+
+_log_fp = open(os.path.join(ROOT_DIR, "companion.log"), "w", encoding="utf-8")
 sys.stdout = _TeeLogger(sys.stdout, _log_fp)
 sys.stderr = _TeeLogger(sys.stderr, _log_fp)
 
 
-
-
 def _load_config():
-    defaults = {
-        "max_ram_mb": 4096,
-        "low_ram_mode": False,
-    }
+    defaults = dict(DEFAULT_CONFIG)
     if os.path.exists(CONFIG_PATH):
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
@@ -49,6 +147,8 @@ def _load_config():
 
 class CompanionSupervisor:
     def __init__(self):
+        self.app_version = APP_VERSION
+        self.root_dir = ROOT_DIR
         self.vision_stop_event = threading.Event()
         self.vision_thread = None
         self.running = True
@@ -119,6 +219,19 @@ class CompanionSupervisor:
         self.restart_voice()
         self.restart_vision()
 
+    def shutdown(self):
+        print("[Supervisor]: Stopping all subsystems and exiting...", flush=True)
+        self.running = False
+        self.vision_stop_event.set()
+        if getattr(follower, "EARS_AVAILABLE", False):
+            try:
+                follower.ears.stop_listening()
+            except Exception:
+                pass
+        time.sleep(0.6)
+        gc.collect()
+        os._exit(0)
+
     def get_ram_mb(self):
         try:
             with open("/proc/self/status", "r", encoding="utf-8") as f:
@@ -145,6 +258,7 @@ class CompanionSupervisor:
                 follower.set_idle_mode(True)
 
     def run(self):
+        print(f"[Supervisor]: My VRC Companion v{APP_VERSION} starting...", flush=True)
         self.start_vision()
         threading.Thread(target=self._ram_watchdog_loop, daemon=True).start()
         try:

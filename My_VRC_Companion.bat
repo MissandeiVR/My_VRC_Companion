@@ -1,15 +1,19 @@
 @echo off
 cd /d "%~dp0"
 echo ==================================================
-echo    My VRC Companion v2.1 - Opening Dashboard...
+echo    My VRC Companion v2.1.1 - Opening Dashboard...
 echo ==================================================
 
 if not exist venv\Scripts\activate.bat (
-    echo [Setup] First-time launch detected - running setup.bat...
-    call setup.bat
+    if exist setup.bat (
+        echo [Setup] First-time launch detected - running setup.bat...
+        call setup.bat
+    )
 )
 
-call venv\Scripts\activate.bat
+if exist venv\Scripts\activate.bat (
+    call venv\Scripts\activate.bat
+)
 
 set "OLLAMA_CMD=ollama"
 where ollama >nul 2>&1
@@ -27,6 +31,9 @@ if not errorlevel 1 (
     )
 )
 
+set "ENTRY_SCRIPT=main.py"
+if exist "src\main.py" set "ENTRY_SCRIPT=src\main.py"
+
 echo [Launcher] Starting Companion Nervous System: http://127.0.0.1:8765
-python main.py
-pause
+python "%ENTRY_SCRIPT%" %*
+if errorlevel 1 pause

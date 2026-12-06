@@ -1,7 +1,10 @@
 import os
+import time
+import threading
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-LORE_PATH = os.path.join(BASE_DIR, "lore.txt")
+ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
+LORE_PATH = os.path.join(ROOT_DIR, "lore.txt")
 
 
 def handle_slash_command(raw_text, follower_mod, supervisor):
@@ -37,7 +40,18 @@ def handle_slash_command(raw_text, follower_mod, supervisor):
     arg = parts[1].strip() if len(parts) > 1 else ""
 
     if cmd == "/help":
-        print("[Command]: /idle | /wake | /stats | /restart [ears|vision|voice|brain] | /sit | /lay | /stand | /look | /180 | /grab | /drop | /interact | /point | /peace | /thumbsup | /gun | /neutral | /open | /lore <text>", flush=True)
+        print("[Command]: /idle | /wake | /stats | /restart [ears|vision|voice|brain] | /sit | /lay | /stand | /look | /180 | /grab | /drop | /interact | /point | /peace | /thumbsup | /gun | /neutral | /open | /lore <text> | /kill", flush=True)
+        return True
+    if cmd in ("/kill", "/quit", "/exit"):
+        print("[Command]: Shutting down My VRC Companion...", flush=True)
+        follower_mod.say_line("Going offline now, bye bye!")
+        if hasattr(supervisor, "shutdown"):
+            threading.Thread(target=supervisor.shutdown, daemon=True).start()
+        else:
+            def _delayed_exit():
+                time.sleep(0.6)
+                os._exit(0)
+            threading.Thread(target=_delayed_exit, daemon=True).start()
         return True
     if cmd == "/idle":
         follower_mod.set_idle_mode(True)
@@ -85,6 +99,7 @@ def handle_slash_command(raw_text, follower_mod, supervisor):
             f.write(arg + "\n")
         supervisor.restart_brain()
         follower_mod.say_line("Updated my personality lore!")
+        return True
     if cmd in ("/grab", "/pickup"):
         if getattr(follower_mod, "hands", None):
             follower_mod.hands.grab()

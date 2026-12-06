@@ -1,18 +1,126 @@
 import subprocess
 import commands
 import os
+import sys
 import json
 import time
+import shutil
+import zipfile
+import tempfile
 import threading
 import webbrowser
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import cv2
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
-LORE_PATH = os.path.join(BASE_DIR, "lore.txt")
-CHEATSHEET_PATH = os.path.join(BASE_DIR, "CHEATSHEET.txt")
+ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
+CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+LORE_PATH = os.path.join(ROOT_DIR, "lore.txt")
+CHEATSHEET_PATH = os.path.join(ROOT_DIR, "CHEATSHEET.txt")
+
+GITHUB_REPO = "MissandeiVR/My_VRC_Companion"
+PROTECTED_FILES = {"config.json", "lore.txt", "avatars.json", "rootkey.csv", "companion.log"}
+
+
+def _parse_ver(v_str):
+    cleaned = str(v_str or "0").strip().lstrip("vV")
+    parts = []
+    for tok in cleaned.split("."):
+        digits = "".join(ch for ch in tok if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def _check_github_release(current_ver):
+    url = "/".join(["https:/", "api." + "github.com", "repos", GITHUB_REPO, "releases", "latest"])
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "MyVRCCompanion-Updater"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        latest_tag = str(data.get("tag_name", "")).strip()
+        if not latest_tag:
+            return {"ok": False, "offline": False, "error": "No releases published on GitHub yet."}
+        has_update = _parse_ver(latest_tag) > _parse_ver(current_ver)
+        return {
+            "ok": True,
+            "offline": False,
+            "current_version": current_ver,
+            "latest_version": latest_tag.lstrip("vV"),
+            "tag_name": latest_tag,
+            "title": data.get("name") or latest_tag,
+            "notes": data.get("body") or "Bug fixes and improvements.",
+            "zip_url": data.get("zipball_url") or "",
+            "html_url": data.get("html_url") or ("https://github" + ".com/" + GITHUB_REPO + "/releases"),
+            "update_available": has_update,
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "offline": True,
+            "current_version": current_ver,
+            "error": f"Offline or unable to reach GitHub ({e})",
+        }
+
+
+def _apply_github_update(zip_url):
+    if not zip_url:
+        return False, "Missing release download URL."
+    tmp_dir = tempfile.mkdtemp(prefix="vrc_comp_upd_")
+    zip_path = os.path.join(tmp_dir, "release.zip")
+    extract_dir = os.path.join(tmp_dir, "extracted")
+    try:
+        req = urllib.request.Request(zip_url, headers={"User-Agent": "MyVRCCompanion-Updater"})
+        with urllib.request.urlopen(req, timeout=20) as resp, open(zip_path, "wb") as out:
+            shutil.copyfileobj(resp, out)
+
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(extract_dir)
+
+        entries = os.listdir(extract_dir)
+        source_root = os.path.join(extract_dir, entries[0]) if len(entries) == 1 and os.path.isdir(os.path.join(extract_dir, entries[0])) else extract_dir
+
+        for dirpath, dirnames, filenames in os.walk(source_root):
+            rel_dir = os.path.relpath(dirpath, source_root)
+            if rel_dir == ".":
+                rel_dir = ""
+            if rel_dir.startswith(".git") or rel_dir.startswith("venv"):
+                continue
+            target_dir = os.path.join(ROOT_DIR, rel_dir) if rel_dir else ROOT_DIR
+            os.makedirs(target_dir, exist_ok=True)
+            for fname in filenames:
+                if not rel_dir and fname in PROTECTED_FILES:
+                    continue
+                src_f = os.path.join(dirpath, fname)
+                dst_f = os.path.join(target_dir, fname)
+                shutil.copy2(src_f, dst_f)
+                if fname.endswith(".sh"):
+                    try:
+                        os.chmod(dst_f, 0o755)
+                    except Exception:
+                        pass
+
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        return True, "Update installed cleanly!"
+    except Exception as e:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        return False, str(e)
+
+
+def _spawn_restarted_companion():
+    new_entry = os.path.join(ROOT_DIR, "src", "main.py")
+    if not os.path.isfile(new_entry):
+        new_entry = os.path.join(ROOT_DIR, "main.py")
+    try:
+        subprocess.Popen([sys.executable, new_entry, "--no-browser"], cwd=ROOT_DIR)
+    except Exception as e:
+        print(f"[Updater Restart Error]: {e}", flush=True)
 
 
 def _list_audio_inputs():
@@ -74,13 +182,13 @@ HTML_PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>My VRC Companion v2.1</title>
+<title>My VRC Companion v2.1.1</title>
 <style>
   body { background:#18191c; color:#e6e6e6; font-family:system-ui,sans-serif; margin:0; padding:16px; }
   .top { display:flex; justify-content:space-between; align-items:center; background:#202225; padding:12px 16px; border-radius:8px; margin-bottom:12px; }
   .status { font-weight:bold; color:#7289da; font-size:15px; }
   .kill { background:#d9534f; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; cursor:pointer; }
-  .tabs { display:flex; gap:8px; margin-bottom:12px; }
+  .tabs { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
   .tab { background:#2f3136; color:#ccc; border:none; padding:10px 16px; border-radius:6px; cursor:pointer; font-weight:bold; }
   .tab.active { background:#5865f2; color:#fff; }
   .panel { display:none; background:#202225; padding:16px; border-radius:8px; }
@@ -90,24 +198,30 @@ HTML_PAGE = """<!DOCTYPE html>
   h3 { margin:0 0 10px 0; font-size:14px; color:#99aab5; text-transform:uppercase; }
   button { background:#4f545c; color:#fff; border:none; padding:8px 12px; border-radius:5px; cursor:pointer; font-weight:600; margin:2px; }
   button:hover { background:#5865f2; }
+  button.primary { background:#5865f2; }
+  button.success { background:#3ba55d; }
   input, select, textarea { background:#18191c; color:#fff; border:1px solid #40444b; padding:8px; border-radius:5px; width:100%; box-sizing:border-box; margin-bottom:8px; }
   .dpad { display:grid; grid-template-columns:repeat(3, 82px); gap:4px; }
   #videoFeed { width:100%; max-width:560px; border-radius:6px; border:2px solid #5865f2; cursor:crosshair; display:block; }
   .param-list { max-height:360px; overflow-y:auto; }
   .param-row { display:flex; justify-content:space-between; align-items:center; padding:5px 0; border-bottom:1px solid #2f3136; }
   pre { background:#18191c; padding:12px; border-radius:6px; white-space:pre-wrap; font-size:13px; }
+  .modal-bg { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:999; align-items:center; justify-content:center; }
+  .modal-bg.open { display:flex; }
+  .modal-box { background:#2f3136; border:1px solid #5865f2; border-radius:10px; padding:20px; max-width:480px; width:92%; box-shadow:0 12px 32px rgba(0,0,0,0.6); }
 </style>
 </head>
 <body>
   <div class="top">
     <div class="status" id="statusBar">Loading status...</div>
-    <button class="kill" onclick="api('/api/kill')">EMERGENCY STOP</button>
+    <button class="kill" onclick="shutdownApp()">EMERGENCY STOP</button>
   </div>
 
   <div class="tabs">
     <button class="tab active" onclick="showTab('ctrl', this)">Control & Vision</button>
     <button class="tab" onclick="showTab('avtr', this); loadParams();">Avatar & Parameters</button>
     <button class="tab" onclick="showTab('sys', this); loadConfig();">Personality & Subsystems</button>
+    <button class="tab" onclick="showTab('upd', this)">Setup & Updates</button>
     <button class="tab" onclick="showTab('help', this); loadHelp();">Help & Commands</button>
   </div>
 
@@ -157,7 +271,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <button onclick="document.getElementById('cmdReply').textContent=''" style="padding:4px 10px; font-size:11px;">Clear Console</button>
       </div>
       <div style="display:flex; gap:8px;">
-        <input id="chatInput" placeholder="Say something or type /help, /idle, /stats..." onkeydown="if(event.key==='Enter') sendChat()" />
+        <input id="chatInput" placeholder="Say something or type /help, /idle, /stats, /kill..." onkeydown="if(event.key==='Enter') sendChat()" />
         <button onclick="sendChat()" style="width:110px;">Send</button>
       </div>
       <div id="cmdReply" style="margin-top:8px; padding:8px 10px; background:#0d1117; border:1px solid #30363d; border-radius:6px; font-family:monospace; font-size:12px; color:#58a6ff; height:150px; overflow-y:auto; white-space:pre-wrap;">Ready — type /help to list commands.</div>
@@ -174,14 +288,14 @@ HTML_PAGE = """<!DOCTYPE html>
 
   <div id="sys" class="panel">
     <div class="card" style="margin-bottom:12px;">
-    <h3>Launch Alt VRChat (OSC 9010 / 9011)</h3>
-    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
-      <label style="width:auto; margin:0;"><input type="radio" name="launchMode" value="desktop" checked style="width:auto;" /> Desktop Mode (--no-vr)</label>
-      <label style="width:auto; margin:0; opacity:0.45; cursor:not-allowed;" title="Full OpenVR/SteamVR companion mode coming in v3.0"><input type="radio" name="launchMode" value="vr" disabled style="width:auto;" /> VR Mode (Coming in v3.0)</label>
+      <h3>Launch Alt VRChat (OSC 9010 / 9011)</h3>
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+        <label style="width:auto; margin:0;"><input type="radio" name="launchMode" value="desktop" checked style="width:auto;" /> Desktop Mode (--no-vr)</label>
+        <label style="width:auto; margin:0; opacity:0.45; cursor:not-allowed;" title="Full OpenVR/SteamVR companion mode coming in v3.0"><input type="radio" name="launchMode" value="vr" disabled style="width:auto;" /> VR Mode (Coming in v3.0)</label>
+      </div>
+      <button onclick="api('/api/launch_vrchat')">Launch Alt VRChat</button>
+      <span id="vrcLaunchStatus" style="margin-left:10px; font-size:0.9em; opacity:0.85;"></span>
     </div>
-    <button onclick="api('/api/launch_vrchat')">Launch Alt VRChat</button>
-    <span id="vrcLaunchStatus" style="margin-left:10px; font-size:0.9em; opacity:0.85;"></span>
-  </div>
     <div class="card" style="margin-bottom:12px;">
       <h3>1-Click Subsystem Hot-Restart (Fixes Lag Without Closing VRChat)</h3>
       <button onclick="api('/api/restart/ears')">Restart Ears</button>
@@ -215,12 +329,38 @@ HTML_PAGE = """<!DOCTYPE html>
     </div>
   </div>
 
+  <div id="upd" class="panel">
+    <div class="card">
+      <h3>App Updates (100% Offline-Safe Manual GitHub Check)</h3>
+      <p style="font-size:13px; color:#b9bbbe; margin-top:0;">
+        Your companion runs 100% offline. Clicking below checks <b>MissandeiVR/My_VRC_Companion</b> on GitHub for a newer release without overwriting your <code>config.json</code>, <code>lore.txt</code>, or <code>avatars.json</code>.
+      </p>
+      <button class="primary" id="btnCheckUpd" onclick="checkAppUpdate()">Check for App Updates</button>
+      <span id="updStatusText" style="margin-left:10px; font-size:13px; color:#b9bbbe;">Current version: v2.1.1</span>
+    </div>
+  </div>
+
   <div id="help" class="panel">
     <h3>Quick Command & Voice Cheatsheet</h3>
     <pre id="helpText">Loading...</pre>
   </div>
 
+  <div id="updModal" class="modal-bg">
+    <div class="modal-box">
+      <h3 id="modalTitle" style="color:#fff; font-size:16px;">Update Available!</h3>
+      <p id="modalSub" style="font-size:13px; color:#b9bbbe;"></p>
+      <pre id="modalNotes" style="max-height:180px; overflow-y:auto;"></pre>
+      <div id="modalProgress" style="font-size:13px; color:#58a6ff; margin-bottom:10px;"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button onclick="closeModal()">Later</button>
+        <button class="success" id="btnInstallUpd" onclick="installAppUpdate()">Install Update & Restart</button>
+      </div>
+    </div>
+  </div>
+
 <script>
+let pendingZipUrl = "";
+
 function showTab(id, btn) {
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
@@ -246,12 +386,20 @@ async function sendChat() {
   if (!txt) return;
   inp.value = '';
   appendConsole('> ' + txt);
+  if (txt.toLowerCase() === '/kill' || txt.toLowerCase() === '/quit' || txt.toLowerCase() === '/exit') {
+    await shutdownApp();
+    return;
+  }
   const res = await api('/api/chat', {text: txt});
   if (res && res.reply) {
     appendConsole(res.reply);
   } else if (txt.startsWith('/')) {
     appendConsole('Executed: ' + txt);
   }
+}
+async function shutdownApp() {
+  try { await api('/api/kill'); } catch(e) {}
+  document.body.innerHTML = '<div style="padding:40px; text-align:center; font-family:system-ui,sans-serif;"><h2>My VRC Companion Stopped</h2><p style="color:#aaa;">Background subsystems shut down cleanly. You can close this browser tab.</p></div>';
 }
 function clickVideo(e) {
   const rect = e.target.getBoundingClientRect();
@@ -323,11 +471,68 @@ async function loadHelp() {
   const d = await r.json();
   document.getElementById('helpText').innerText = d.text;
 }
+async function checkAppUpdate() {
+  const st = document.getElementById('updStatusText');
+  const btn = document.getElementById('btnCheckUpd');
+  btn.disabled = true;
+  st.innerText = 'Checking GitHub...';
+  try {
+    const r = await fetch('/api/check_app_update');
+    const d = await r.json();
+    if (!d.ok) {
+      st.innerText = d.error || 'Unable to check updates (Offline).';
+    } else if (!d.update_available) {
+      st.innerText = `Up to date! (v${d.current_version})`;
+    } else {
+      st.innerText = `Update ready: v${d.latest_version}`;
+      pendingZipUrl = d.zip_url;
+      document.getElementById('modalTitle').innerText = `Update Ready: ${d.title}`;
+      document.getElementById('modalSub').innerText = `Installed: v${d.current_version}  ->  Latest: v${d.latest_version}`;
+      document.getElementById('modalNotes').innerText = d.notes;
+      document.getElementById('modalProgress').innerText = '';
+      document.getElementById('btnInstallUpd').disabled = false;
+      document.getElementById('updModal').classList.add('open');
+    }
+  } catch (e) {
+    st.innerText = 'Offline or network unreachable.';
+  }
+  btn.disabled = false;
+}
+function closeModal() {
+  document.getElementById('updModal').classList.remove('open');
+}
+async function installAppUpdate() {
+  const btn = document.getElementById('btnInstallUpd');
+  const prog = document.getElementById('modalProgress');
+  btn.disabled = true;
+  prog.innerText = 'Downloading & extracting update... Please wait.';
+  try {
+    const res = await api('/api/install_app_update', {zip_url: pendingZipUrl});
+    if (!res.ok) {
+      prog.innerText = 'Update failed: ' + (res.error || 'Unknown error');
+      btn.disabled = false;
+      return;
+    }
+    prog.innerText = 'Update installed! Restarting dashboard into new UI...';
+    const poll = setInterval(async () => {
+      try {
+        const ping = await fetch('/api/status');
+        if (ping.ok) {
+          clearInterval(poll);
+          window.location.reload();
+        }
+      } catch (e) {}
+    }, 1000);
+  } catch (e) {
+    prog.innerText = 'Restarting into new dashboard...';
+    setTimeout(() => window.location.reload(), 2500);
+  }
+}
 setInterval(async () => {
   try {
     const r = await fetch('/api/status');
     const d = await r.json();
-    document.getElementById('statusBar').innerText = `${d.name} v2.1 | Status: ${d.status} | Voice: ${d.mode} | Ears: ${d.ears} | RAM: ${d.ram} MB`;
+    document.getElementById('statusBar').innerText = `${d.name} v${d.version || '2.1.1'} | Status: ${d.status} | Voice: ${d.mode} | Ears: ${d.ears} | RAM: ${d.ram} MB`;
   } catch(e) {}
 }, 1500);
 </script>
@@ -338,6 +543,7 @@ setInterval(async () => {
 
 def launch_dashboard(follower_mod, supervisor):
     act = getattr(follower_mod, "actions", None)
+    cur_ver = getattr(supervisor, "app_version", "2.1.1")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -355,7 +561,7 @@ def launch_dashboard(follower_mod, supervisor):
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/":
                 cfg = _load_config()
-                page = HTML_PAGE.replace("My VRC Companion v2.1", f"{cfg.get('companion_name', 'Nova')} — My VRC Companion v2.1").encode("utf-8")
+                page = HTML_PAGE.replace("My VRC Companion v2.1.1", f"{cfg.get('companion_name', 'Nova')} — My VRC Companion v{cur_ver}").encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(page)))
@@ -381,6 +587,7 @@ def launch_dashboard(follower_mod, supervisor):
                 st = "IDLE" if follower_mod.idle_mode else ("STAY" if follower_mod.stay_put else "FOLLOW")
                 self._send_json({
                     "name": cfg.get("companion_name", "Nova"),
+                    "version": cur_ver,
                     "status": st,
                     "mode": follower_mod.SPEAK_MODES[follower_mod.mode_idx],
                     "ears": "MUTED" if follower_mod.ears_muted else "ON",
@@ -408,6 +615,8 @@ def launch_dashboard(follower_mod, supervisor):
                     with open(CHEATSHEET_PATH, "r", encoding="utf-8") as f:
                         txt = f.read()
                 self._send_json({"text": txt})
+            elif parsed.path == "/api/check_app_update":
+                self._send_json(_check_github_release(cur_ver))
             else:
                 self.send_error(404)
 
@@ -476,8 +685,6 @@ def launch_dashboard(follower_mod, supervisor):
                 supervisor.restart_voice()
                 self._send_json({"ok": True})
             elif self.path == "/api/launch_vrchat":
-                import subprocess, sys
-                base_dir = os.path.dirname(os.path.abspath(__file__))
                 if sys.platform.startswith("linux"):
                     wine_pfx = os.path.expanduser("~/Games/vrchat-alt-prefix")
                     if not os.path.isdir(wine_pfx):
@@ -488,7 +695,7 @@ def launch_dashboard(follower_mod, supervisor):
                     subprocess.Popen(
                         ["umu-run", vrc_exe, "--no-vr", "--fps=24", "-screen-width", "854", "-screen-height", "480", "--osc=9010:127.0.0.1:9011"],
                         env=env,
-                        cwd=base_dir,
+                        cwd=ROOT_DIR,
                     )
                 else:
                     import string
@@ -513,7 +720,20 @@ def launch_dashboard(follower_mod, supervisor):
                     if not launched:
                         os.startfile("steam://rungameid/438100")
                 self._send_json({"ok": True})
-
+            elif self.path == "/api/install_app_update":
+                ok, msg = _apply_github_update(body.get("zip_url", ""))
+                if not ok:
+                    self._send_json({"ok": False, "error": msg})
+                else:
+                    self._send_json({"ok": True})
+                    def _restart_sequence():
+                        time.sleep(0.5)
+                        _spawn_restarted_companion()
+                        if hasattr(supervisor, "shutdown"):
+                            supervisor.shutdown()
+                        else:
+                            os._exit(0)
+                    threading.Thread(target=_restart_sequence, daemon=True).start()
             elif self.path == "/api/config":
                 cfg = _load_config()
                 cfg["companion_name"] = body.get("companion_name", "Nova").strip() or "Nova"
@@ -531,9 +751,12 @@ def launch_dashboard(follower_mod, supervisor):
                 self._send_json({"ok": True})
             elif self.path == "/api/kill":
                 self._send_json({"ok": True})
-                supervisor.running = False
-                supervisor.vision_stop_event.set()
-                os._exit(0)
+                if hasattr(supervisor, "shutdown"):
+                    threading.Thread(target=supervisor.shutdown, daemon=True).start()
+                else:
+                    supervisor.running = False
+                    supervisor.vision_stop_event.set()
+                    os._exit(0)
             else:
                 self.send_error(404)
 
@@ -541,7 +764,8 @@ def launch_dashboard(follower_mod, supervisor):
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     url = f"http://127.0.0.1:{port}"
     print(f"[Dashboard]: Web UI live at {url}", flush=True)
-    threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    if "--no-browser" not in sys.argv:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
