@@ -13,7 +13,13 @@ A VRChat Embodied Digital Being companion that runs on an Alt VRChat account—s
    - **Linux / SteamOS / Bazzite:** Double-click `My_VRC_Companion.sh` or run `./My_VRC_Companion.sh` (automatically runs `setup.sh` on first launch).
    - **Dashboard-First Startup:** The Web Dashboard opens first at **`http://127.0.0.1:8765`**. Open the **System** tab and click **Launch Alt VRChat** (`Desktop Mode (--no-vr)` active; full SteamVR/OpenVR `VR Mode` previewed for v3.0).
 
-## 2. What's New in v2.1
+## What's New
+### v2.1.1-beta
+- **Built-In GitHub Update Checker:** Check for and install new releases directly from the **Setup & Updates** tab (100% offline-safe—only checks when you click).
+- **Automatic User-Data Protection:** `config.json`, `lore.txt`, and `avatars.json` are auto-generated only if missing so updates never overwrite your settings.
+- **Clean Shutdown (`/kill`):** Use `/kill` (or `/quit` / `/exit`) in chat or **EMERGENCY STOP** in the dashboard to stop all background subsystems cleanly.
+
+### v2.1-beta
 - **Dashboard-First Launch (`ui.py` & Launchers):** Opens the control panel first so you can verify audio, lore, and launch mode before starting the `854x480` Alt VRChat client.
 - **Hands & Interaction Module (`hands.py`):** Auto-detects `--no-vr` Desktop mode vs. OpenVR, adds voice commands for picking up/dropping items, clicking world buttons, and triggering OSC hand gestures, and includes early OpenVR virtual hand hooks for v3.0.
 - **Anti-Spam & Reply Stability Guards (`ears.py` & `follower.py`):** Filters duplicate heard phrases within 6 seconds and applies a 15-second cooldown to rapid headpat/avatar triggers so replies never pile up.
