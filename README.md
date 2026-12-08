@@ -14,6 +14,12 @@ A VRChat Embodied Digital Being companion that runs on an Alt VRChat account—s
    - **Dashboard-First Startup:** The Web Dashboard opens first at **`http://127.0.0.1:8765`**. Open the **System** tab and click **Launch Alt VRChat** (`Desktop Mode (--no-vr)` active; full SteamVR/OpenVR `VR Mode` previewed for v3.0).
 
 ## What's New
+### What's New in v2.2-beta
+- **OS-Specific Setup & Drivers Tab:** Live health checks for Ollama, AI models (`llama3.2:1b` & `moondream`), Linux PipeWire virtual sinks (`Alt_Ears_Sink` & `Alt_Virtual_Mic`), and Windows virtual audio drivers, plus 1-click setup & safe purge tools.
+- **Locked Audio Routing & Live Monitor Toggles:** Separate selectors for Ear Input, Direct Mic Input, and Virtual Mic Output with `[In use]` detection and **Listen to Ears / Mic / Voice** monitor toggles.
+- **Cleaner Project Structure:** Organized internal modules into `src/` and retired separate setup scripts (`My_VRC_Companion.sh` and `My_VRC_Companion.bat` now handle first-time environment setup automatically).
+- **VRAM-Safe Brain Lock:** Prevents `moondream` and `llama3.2:1b` from colliding in GPU memory while VRChat is running.
+
 ### v2.1.1-beta
 - **Built-In GitHub Update Checker:** Check for and install new releases directly from the **Setup & Updates** tab (100% offline-safe—only checks when you click).
 - **Automatic User-Data Protection:** `config.json`, `lore.txt`, and `avatars.json` are auto-generated only if missing so updates never overwrite your settings.
