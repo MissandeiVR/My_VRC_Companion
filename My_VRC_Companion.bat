@@ -1,17 +1,20 @@
 @echo off
 cd /d "%~dp0"
 echo ==================================================
-echo    My VRC Companion v2.1.1 - Opening Dashboard...
+echo    My VRC Companion v2.2.0 - Opening Dashboard...
 echo ==================================================
 
 if not exist venv\Scripts\activate.bat (
-    if exist setup.bat (
-        echo [Setup] First-time launch detected - running setup.bat...
-        call setup.bat
+    echo [Setup] First-time launch detected - creating Python environment...
+    python -m venv venv
+    call venv\Scripts\activate.bat
+    python -m pip install --upgrade pip
+    if exist "src\requirements.txt" (
+        pip install -r src\requirements.txt
+    ) else if exist "requirements.txt" (
+        pip install -r requirements.txt
     )
-)
-
-if exist venv\Scripts\activate.bat (
+) else (
     call venv\Scripts\activate.bat
 )
 
@@ -31,8 +34,8 @@ if not errorlevel 1 (
     )
 )
 
-set "ENTRY_SCRIPT=main.py"
-if exist "src\main.py" set "ENTRY_SCRIPT=src\main.py"
+set "ENTRY_SCRIPT=src\main.py"
+if not exist "%ENTRY_SCRIPT%" set "ENTRY_SCRIPT=main.py"
 
 echo [Launcher] Starting Companion Nervous System: http://127.0.0.1:8765
 python "%ENTRY_SCRIPT%" %*
