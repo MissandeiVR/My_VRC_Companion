@@ -13,6 +13,8 @@ A VRChat Embodied Digital Being companion that runs on an Alt VRChat account—s
    - Open the **Setup & Drivers** tab in the dashboard to check your system status and install **Ollama**, **`llama3.2:1b`**, **`moondream`**, and your OS virtual audio drivers (**PipeWire Virtual Sinks** on Linux, or **VB-Cable / VoiceMeeter** on Windows) with one click.
 4. **Configure Audio & Personality:**
    - Open **Personality & Audio** to set your companion's name, lore, and locked audio routing devices, then click **Launch Alt VRChat**!
+   
+> **Note:** Intended for private / invite-only VRChat instances in accordance with VRChat's Terms of Service. All AI models and `lore.txt` prompts run 100% locally on your own machine—users are solely responsible for their companion's configuration and behavior.
 
 ## What's New
 ### v2.2.0-beta
