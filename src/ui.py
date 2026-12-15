@@ -17,13 +17,43 @@ import cv2
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
 CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
 LORE_PATH = os.path.join(ROOT_DIR, "lore.txt")
 CHEATSHEET_PATH = os.path.join(ROOT_DIR, "CHEATSHEET.txt")
 CACHE_DIR = os.path.join(ROOT_DIR, "voice_cache")
 
 GITHUB_REPO = "MissandeiVR/My_VRC_Companion"
-PROTECTED_FILES = {"config.json", "lore.txt", "avatars.json", "rootkey.csv", "companion.log"}
+PROTECTED_FILES = {"config.json", "lore.txt", "avatars.json", "rootkey.csv", "companion.log", ".active_profile"}
+ALLOWED_UPDATE_HOSTS = {
+    "github.com",
+    "api." + "github.com",
+    "codeload." + "github.com",
+    "objects." + "githubusercontent.com",
+    "release-assets." + "githubusercontent.com",
+}
 
+def _get_active_config_path():
+    if os.path.exists(ACTIVE_PROFILE_FILE):
+        try:
+            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
+                name = os.path.basename(f.read().strip())
+            if name.startswith("config") and name.endswith(".json"):
+                cand = os.path.join(ROOT_DIR, name)
+                if os.path.exists(cand):
+                    return cand
+        except Exception:
+            pass
+    return CONFIG_PATH
+
+def _list_config_profiles():
+    found = ["config.json"]
+    try:
+        for fn in sorted(os.listdir(ROOT_DIR)):
+            if fn.startswith("config") and fn.endswith(".json") and fn != "config.json":
+                found.append(fn)
+    except Exception:
+        pass
+    return found
 
 def _parse_ver(v_str):
     cleaned = str(v_str or "0").strip().lstrip("vV")
@@ -73,6 +103,10 @@ def _check_github_release(current_ver):
 def _apply_github_update(zip_url):
     if not zip_url:
         return False, "Missing release download URL."
+    parsed = urllib.parse.urlparse(str(zip_url).strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or host not in ALLOWED_UPDATE_HOSTS:
+        return False, f"Blocked untrusted update host: {host or 'invalid URL'}"
     tmp_dir = tempfile.mkdtemp(prefix="vrc_comp_upd_")
     zip_path = os.path.join(tmp_dir, "release.zip")
     extract_dir = os.path.join(tmp_dir, "extracted")
@@ -100,7 +134,7 @@ def _apply_github_update(zip_url):
             target_dir = os.path.join(ROOT_DIR, rel_dir) if rel_dir else ROOT_DIR
             os.makedirs(target_dir, exist_ok=True)
             for fname in filenames:
-                if not rel_dir and fname in PROTECTED_FILES:
+                if not rel_dir and (fname in PROTECTED_FILES or (fname.startswith("config") and fname.endswith(".json"))):
                     continue
                 src_f = os.path.join(dirpath, fname)
                 dst_f = os.path.join(target_dir, fname)
@@ -119,11 +153,26 @@ def _apply_github_update(zip_url):
 
 
 def _spawn_restarted_companion():
-    new_entry = os.path.join(ROOT_DIR, "src", "main.py")
-    if not os.path.isfile(new_entry):
-        new_entry = os.path.join(ROOT_DIR, "main.py")
+    launcher = os.path.join(ROOT_DIR, "My_VRC_Companion.bat" if os.name == "nt" else "My_VRC_Companion.sh")
     try:
-        subprocess.Popen([sys.executable, new_entry, "--no-browser"], cwd=ROOT_DIR)
+        if os.path.isfile(launcher):
+            if os.name == "nt":
+                subprocess.Popen(["cmd", "/c", "start", "", launcher, "--no-browser"], cwd=ROOT_DIR)
+            else:
+                for term_cmd in (
+                    ["konsole", "--workdir", ROOT_DIR, "-e", "bash", launcher, "--no-browser"],
+                    ["x-terminal-emulator", "-e", "bash", launcher, "--no-browser"],
+                    ["gnome-terminal", "--", "bash", launcher, "--no-browser"],
+                ):
+                    if shutil.which(term_cmd[0]):
+                        subprocess.Popen(term_cmd, cwd=ROOT_DIR, start_new_session=True)
+                        return
+                subprocess.Popen(["bash", launcher, "--no-browser"], cwd=ROOT_DIR, start_new_session=True)
+            return
+        new_entry = os.path.join(ROOT_DIR, "src", "main.py")
+        if not os.path.isfile(new_entry):
+            new_entry = os.path.join(ROOT_DIR, "main.py")
+        subprocess.Popen([sys.executable, new_entry, "--no-browser"], cwd=ROOT_DIR, start_new_session=True)
     except Exception as e:
         print(f"[Updater Restart Error]: {e}", flush=True)
 
@@ -350,7 +399,10 @@ def _run_setup_action(action, extra=""):
 
 
 def _list_audio_devices():
-    inputs = [{"id": "auto", "label": "Auto (Alt_Ears_Sink.monitor / System Default)", "in_use": False}]
+    inputs = [
+        {"id": "auto", "label": "Auto (Alt_Ears_Sink.monitor / System Default)", "in_use": False},
+        {"id": "none", "label": "Disabled (VRChat Proximity Only)", "in_use": False},
+    ]
     outputs = [{"id": "auto", "label": "Auto (Alt_Virtual_Mic / Virtual Cable)", "in_use": False}]
 
     if os.name == "nt":
@@ -428,9 +480,10 @@ def _load_config():
         "unload_vram_on_idle": True,
         "max_ram_mb": 4096,
     }
-    if os.path.exists(CONFIG_PATH):
+    cfg_path = _get_active_config_path()
+    if os.path.exists(cfg_path):
         try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            with open(cfg_path, "r", encoding="utf-8") as f:
                 defaults.update(json.load(f))
         except Exception:
             pass
@@ -439,7 +492,7 @@ def _load_config():
 
 def _save_config(cfg):
     try:
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        with open(_get_active_config_path(), "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2)
     except Exception as e:
         print(f"[UI Config Save Error]: {e}", flush=True)
@@ -449,15 +502,16 @@ HTML_PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>My VRC Companion v2.2.0</title>
+<title>My VRC Companion v2.3.0</title>
 <style>
-  body { background:#18191c; color:#e6e6e6; font-family:system-ui,sans-serif; margin:0; padding:16px; }
-  .top { display:flex; justify-content:space-between; align-items:center; background:#202225; padding:12px 16px; border-radius:8px; margin-bottom:12px; }
+  body { background:#18191c; color:#e6e6e6; font-family:system-ui,sans-serif; margin:0; padding:14px; }
+  .top { display:flex; justify-content:space-between; align-items:center; background:#202225; padding:10px 16px; border-radius:8px; margin-bottom:12px; }
   .status { font-weight:bold; color:#7289da; font-size:15px; }
   .kill { background:#d9534f; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; cursor:pointer; }
   .tabs { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
   .tab { background:#2f3136; color:#ccc; border:none; padding:10px 16px; border-radius:6px; cursor:pointer; font-weight:bold; }
   .tab.active { background:#5865f2; color:#fff; }
+  .log-tab.active { background:#5865f2; color:#fff; }
   .panel { display:none; background:#202225; padding:16px; border-radius:8px; }
   .panel.active { display:block; }
   .row { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:12px; }
@@ -545,6 +599,13 @@ HTML_PAGE = """<!DOCTYPE html>
         <input id="chatInput" placeholder="Say something or type /help, /idle, /stats, /kill..." onkeydown="if(event.key==='Enter') sendChat()" />
         <button onclick="sendChat()" style="width:110px;">Send</button>
       </div>
+         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+     <button class="log-tab active" onclick="setLogFilter('all', this)" style="padding:4px 10px; font-size:11px;">All</button>
+     <button class="log-tab" onclick="setLogFilter('voice', this)" style="padding:4px 10px; font-size:11px;">Voice / Heard</button>
+     <button class="log-tab" onclick="setLogFilter('brain', this)" style="padding:4px 10px; font-size:11px;">Vision / Brain</button>
+     <button class="log-tab" onclick="setLogFilter('osc', this)" style="padding:4px 10px; font-size:11px;">OSC / Hands</button>
+     <button class="log-tab" onclick="setLogFilter('errors', this)" style="padding:4px 10px; font-size:11px;">Errors</button>
+   </div>
       <div id="cmdReply" style="margin-top:8px; padding:8px 10px; background:#0d1117; border:1px solid #30363d; border-radius:6px; font-family:monospace; font-size:12px; color:#58a6ff; height:150px; overflow-y:auto; white-space:pre-wrap;">Ready — type /help to list commands.</div>
     </div>
   </div>
@@ -576,7 +637,12 @@ HTML_PAGE = """<!DOCTYPE html>
     </div>
 
     <div class="card">
-      <h3>Identity, Locked Audio Routing & Live Monitor</h3>
+         <h3>Identity, Locked Audio Routing & Live Monitor</h3>
+   <label>Active Config Profile (config*.json)</label>
+   <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+     <select id="cfgProfile" onchange="switchProfile()" style="margin:0;"><option value="config.json">Default (config.json)</option></select>
+     <button onclick="createProfile()" style="white-space:nowrap;">+ Clone Profile</button>
+   </div>
       <label>Companion Name</label><input id="cname" />
       <label>Your Name</label><input id="mname" />
       <label>Voice Engine</label>
@@ -658,7 +724,7 @@ HTML_PAGE = """<!DOCTYPE html>
         Checks <b>MissandeiVR/My_VRC_Companion</b> on GitHub for newer releases without overwriting your <code>config.json</code>, <code>lore.txt</code>, or <code>avatars.json</code>.
       </p>
       <button class="primary" id="btnCheckUpd" onclick="checkAppUpdate()">Check for App Updates</button>
-      <span id="updStatusText" style="margin-left:10px; font-size:13px; color:#b9bbbe;">Current version: v2.2.0</span>
+      <span id="updStatusText" style="margin-left:10px; font-size:13px; color:#b9bbbe;">Current version: v2.3.0</span>
     </div>
   </div>
 
@@ -682,6 +748,8 @@ HTML_PAGE = """<!DOCTYPE html>
 
 <script>
 let pendingZipUrl = "";
+let logFilter = "all";
+let allLogLines = [];
 
 function showTab(id, btn) {
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
@@ -696,11 +764,33 @@ async function api(url, body=null) {
 }
 function cmd(text) { api('/api/chat', {text}); }
 function move(v, h, l) { api('/api/move', {v, h, l}); }
-function appendConsole(line) {
+function setLogFilter(cat, btn) {
+  logFilter = cat;
+  document.querySelectorAll('.log-tab').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderLogs();
+}
+function _matchLogCategory(line) {
+  if (logFilter === 'all') return true;
+  const low = line.toLowerCase();
+  if (logFilter === 'voice') return low.includes('[heard]') || low.includes('tts]') || low.includes('[voice') || low.includes('ears ready') || line.startsWith('>');
+  if (logFilter === 'brain') return low.includes('[vision') || low.includes('[eyes') || low.includes('[brain') || low.includes('ollama') || low.includes('moondream');
+  if (logFilter === 'osc') return low.includes('[avatar osc]') || low.includes('[hands') || low.includes('[action') || low.includes('[command');
+  if (logFilter === 'errors') return low.includes('error') || low.includes('traceback') || low.includes('exception') || low.includes('warn');
+  return true;
+}
+function renderLogs() {
   const box = document.getElementById('cmdReply');
-  const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 30;
-  box.textContent += (box.textContent ? '\\n' : '') + line;
+  if (!box) return;
+  const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 35;
+  const filtered = allLogLines.filter(_matchLogCategory);
+  box.textContent = filtered.length ? filtered.join('\\n') : 'No log lines in this category yet.';
   if (nearBottom) box.scrollTop = box.scrollHeight;
+}
+function appendConsole(line) {
+  allLogLines.push(line);
+  if (allLogLines.length > 200) allLogLines = allLogLines.slice(-200);
+  renderLogs();
 }
 async function sendChat() {
   const inp = document.getElementById('chatInput');
@@ -761,7 +851,7 @@ function _populateSelect(sel, items, selectedVal) {
   if (selectedVal && !found) {
     const lockedOpt = document.createElement('option');
     lockedOpt.value = selectedVal;
-    lockedOpt.textContent = `${selectedVal} (Locked in config.json)`;
+    lockedOpt.textContent = `${selectedVal} (Locked in config)`;
     sel.appendChild(lockedOpt);
   }
   sel.value = selectedVal || 'auto';
@@ -769,6 +859,17 @@ function _populateSelect(sel, items, selectedVal) {
 async function loadConfig() {
   const r = await fetch('/api/config');
   const d = await r.json();
+  const profSel = document.getElementById('cfgProfile');
+  if (profSel && d.profiles) {
+    profSel.innerHTML = '';
+    d.profiles.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p;
+      opt.textContent = p === 'config.json' ? 'Default (config.json)' : p;
+      profSel.appendChild(opt);
+    });
+    profSel.value = d.active_profile || 'config.json';
+  }
   document.getElementById('cname').value = d.companion_name || 'Nova';
   document.getElementById('mname').value = d.master_name || 'Creator';
   document.getElementById('veng').value = d.voice_engine || 'auto';
@@ -784,6 +885,27 @@ async function loadConfig() {
   document.getElementById('monTts').checked = !!d.monitor_tts;
   document.getElementById('lowram').checked = !!d.low_ram_mode;
   document.getElementById('loreBox').value = d.lore || '';
+}
+async function switchProfile() {
+  const prof = document.getElementById('cfgProfile').value;
+  const res = await api('/api/select_profile', {profile: prof});
+  if (res && res.ok) {
+    await loadConfig();
+    alert(`Switched active profile to ${prof}!`);
+  } else {
+    alert((res && res.error) || 'Failed to switch profile.');
+  }
+}
+async function createProfile() {
+  const suffix = prompt('Enter a short suffix for the new profile (e.g. 1 for config1.json, or alt for configalt.json):', '1');
+  if (!suffix) return;
+  const res = await api('/api/create_profile', {name: suffix});
+  if (res && res.ok) {
+    await loadConfig();
+    alert(`Created & switched to ${res.active}!`);
+  } else {
+    alert((res && res.error) || 'Failed to create profile.');
+  }
 }
 async function saveConfig() {
   await api('/api/config', {
@@ -897,7 +1019,15 @@ setInterval(async () => {
   try {
     const r = await fetch('/api/status');
     const d = await r.json();
-    document.getElementById('statusBar').innerText = `${d.name} v${d.version || '2.2.0'} | Status: ${d.status} | Voice: ${d.mode} | Ears: ${d.ears} | RAM: ${d.ram} MB`;
+    document.getElementById('statusBar').innerText = `${d.name} v${d.version || '2.3.0'} | Status: ${d.status} | Voice: ${d.mode} | Ears: ${d.ears} | RAM: ${d.ram} MB`;
+  } catch(e) {}
+  try {
+    const lr = await fetch('/api/logs');
+    const ld = await lr.json();
+    if (ld && Array.isArray(ld.lines) && ld.lines.length) {
+      allLogLines = ld.lines;
+      renderLogs();
+    }
   } catch(e) {}
 }, 1500);
 </script>
@@ -908,7 +1038,7 @@ setInterval(async () => {
 
 def launch_dashboard(follower_mod, supervisor):
     act = getattr(follower_mod, "actions", None)
-    cur_ver = getattr(supervisor, "app_version", "2.2.0")
+    cur_ver = getattr(supervisor, "app_version", "2.3.0")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -926,7 +1056,7 @@ def launch_dashboard(follower_mod, supervisor):
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/":
                 cfg = _load_config()
-                page = HTML_PAGE.replace("My VRC Companion v2.2.0", f"{cfg.get('companion_name', 'Nova')} — My VRC Companion v{cur_ver}").encode("utf-8")
+                page = HTML_PAGE.replace("My VRC Companion v2.3.0", f"{cfg.get('companion_name', 'Nova')} — My VRC Companion v{cur_ver}").encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(page)))
@@ -949,7 +1079,7 @@ def launch_dashboard(follower_mod, supervisor):
                     pass
             elif parsed.path == "/api/status":
                 cfg = _load_config()
-                st = "IDLE" if follower_mod.idle_mode else ("STAY" if follower_mod.stay_put else "FOLLOW")
+                st = "EXPLORE" if getattr(follower_mod, "explore_mode", False) else ("IDLE" if getattr(follower_mod, "idle_mode", False) else ("STAY" if getattr(follower_mod, "stay_put", False) else "FOLLOW"))
                 self._send_json({
                     "name": cfg.get("companion_name", "Nova"),
                     "version": cur_ver,
@@ -958,13 +1088,6 @@ def launch_dashboard(follower_mod, supervisor):
                     "ears": "MUTED" if follower_mod.ears_muted else "ON",
                     "ram": f"{supervisor.get_ram_mb():.0f}",
                 })
-            elif parsed.path == "/api/params":
-                if act:
-                    if "rescan=1" in parsed.query:
-                        act.scan_latest_avatar_osc()
-                    self._send_json({"name": act.current_avatar_name, "params": act.avatar_parameters})
-                else:
-                    self._send_json({"name": "None", "params": []})
             elif parsed.path == "/api/config":
                 cfg = _load_config()
                 lore = ""
@@ -975,6 +1098,8 @@ def launch_dashboard(follower_mod, supervisor):
                 ins, outs = _list_audio_devices()
                 cfg["audio_inputs"] = ins
                 cfg["audio_outputs"] = outs
+                cfg["profiles"] = _list_config_profiles()
+                cfg["active_profile"] = os.path.basename(_get_active_config_path())
                 self._send_json(cfg)
             elif parsed.path == "/api/driver_status":
                 self._send_json(_check_driver_status())
@@ -986,6 +1111,16 @@ def launch_dashboard(follower_mod, supervisor):
                 self._send_json({"text": txt})
             elif parsed.path == "/api/check_app_update":
                 self._send_json(_check_github_release(cur_ver))
+            elif parsed.path == "/api/logs":
+                log_path = os.path.join(ROOT_DIR, "companion.log")
+                lines = []
+                if os.path.exists(log_path):
+                    try:
+                        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                            lines = [ln.rstrip("\r\n") for ln in f.readlines()[-120:]]
+                    except Exception:
+                        pass
+                self._send_json({"lines": lines})
             else:
                 self.send_error(404)
 
@@ -1125,6 +1260,29 @@ def launch_dashboard(follower_mod, supervisor):
                 supervisor.restart_ears()
                 supervisor.restart_voice()
                 self._send_json({"ok": True})
+            elif self.path == "/api/select_profile":
+                prof = os.path.basename(str(body.get("profile", "config.json")).strip())
+                if prof.startswith("config") and prof.endswith(".json") and os.path.exists(os.path.join(ROOT_DIR, prof)):
+                    with open(ACTIVE_PROFILE_FILE, "w", encoding="utf-8") as f:
+                        f.write(prof)
+                    supervisor.restart_brain()
+                    supervisor.restart_ears()
+                    supervisor.restart_voice()
+                    self._send_json({"ok": True, "active": prof})
+                else:
+                    self._send_json({"ok": False, "error": "Invalid profile file."})
+            elif self.path == "/api/create_profile":
+                raw = "".join(ch for ch in str(body.get("name", "")).strip() if ch.isalnum() or ch in ("_", "-"))
+                if not raw:
+                    self._send_json({"ok": False, "error": "Enter a short profile suffix (e.g. 1 or alt)."})
+                else:
+                    fname = f"config{raw}.json" if not raw.startswith("config") else f"{raw}.json"
+                    dst = os.path.join(ROOT_DIR, fname)
+                    if not os.path.exists(dst):
+                        shutil.copy2(_get_active_config_path(), dst)
+                    with open(ACTIVE_PROFILE_FILE, "w", encoding="utf-8") as f:
+                        f.write(fname)
+                    self._send_json({"ok": True, "active": fname})
             elif self.path == "/api/kill":
                 self._send_json({"ok": True})
                 if hasattr(supervisor, "shutdown"):
@@ -1136,6 +1294,7 @@ def launch_dashboard(follower_mod, supervisor):
             else:
                 self.send_error(404)
     port = 8765
+    ThreadingHTTPServer.allow_reuse_address = True
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     url = f"http://127.0.0.1:{port}"
     print(f"[Dashboard]: Web UI live at {url}", flush=True)

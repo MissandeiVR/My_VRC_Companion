@@ -1,7 +1,7 @@
-import time
 import os
-import csv
 import json
+import time
+import csv
 import sys
 import hashlib
 import subprocess
@@ -9,7 +9,7 @@ import threading
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
-CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
 ROOTKEY_PATH = os.path.join(ROOT_DIR, "rootkey.csv")
 CACHE_DIR = os.path.join(ROOT_DIR, "voice_cache")
 SOUNDS_DIR = os.path.join(ROOT_DIR, "sounds")
@@ -22,6 +22,20 @@ _polly_client = None
 _polly_creds = (None, None, None)
 
 
+def _get_active_config_path():
+    if os.path.exists(ACTIVE_PROFILE_FILE):
+        try:
+            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
+                name = os.path.basename(f.read().strip())
+            if name.startswith("config") and name.endswith(".json"):
+                cand = os.path.join(ROOT_DIR, name)
+                if os.path.exists(cand):
+                    return cand
+        except Exception:
+            pass
+    return os.path.join(ROOT_DIR, "config.json")
+
+
 def _load_config():
     defaults = {
         "virtual_mic_sink": "auto",
@@ -32,9 +46,10 @@ def _load_config():
         "edge_voice": "en-US-AnaNeural",
         "monitor_tts": False,
     }
-    if os.path.exists(CONFIG_PATH):
+    cfg_path = _get_active_config_path()
+    if os.path.exists(cfg_path):
         try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            with open(cfg_path, "r", encoding="utf-8") as f:
                 defaults.update(json.load(f))
         except Exception as e:
             print(f"[Voice Config Error]: {e}", flush=True)

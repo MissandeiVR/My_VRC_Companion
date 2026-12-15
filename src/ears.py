@@ -1,19 +1,20 @@
-import time
 import os
-import json
-import subprocess
-import threading
 import io
 import wave
+import json
+import time
+import threading
+import subprocess
 import numpy as np
+import sounddevice as sd
 import speech_recognition as sr
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
-CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
 
 SAMPLE_RATE = 16000
-SILENCE_THRESHOLD = 450
+SILENCE_THRESHOLD = 850
 SILENCE_DURATION = 1.1
 MIN_SPEECH_SEC = 0.6
 
@@ -26,10 +27,25 @@ def stop_listening():
     _listening = False
 
 
-def _load_cfg():
-    if os.path.exists(CONFIG_PATH):
+def _get_active_config_path():
+    if os.path.exists(ACTIVE_PROFILE_FILE):
         try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as cf:
+            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
+                name = os.path.basename(f.read().strip())
+            if name.startswith("config") and name.endswith(".json"):
+                cand = os.path.join(ROOT_DIR, name)
+                if os.path.exists(cand):
+                    return cand
+        except Exception:
+            pass
+    return os.path.join(ROOT_DIR, "config.json")
+
+
+def _load_cfg():
+    cfg_path = _get_active_config_path()
+    if os.path.exists(cfg_path):
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as cf:
                 return json.load(cf)
         except Exception:
             pass
@@ -39,13 +55,14 @@ def _load_cfg():
 def _get_selected_inputs():
     """Returns configured (device_id, role_label, monitor_flag) tuples."""
     cfg = _load_cfg()
-    ear_dev = str(cfg.get("ear_device", "auto")).strip() or "auto"
-    mic_dev = str(cfg.get("mic_device", "auto")).strip() or "auto"
+    ear_dev = str(cfg.get("ear_device", "auto")).strip()
+    mic_dev = str(cfg.get("mic_device", "auto")).strip()
     mon_ears = bool(cfg.get("monitor_ears", False))
     mon_mic = bool(cfg.get("monitor_mic", False))
-
-    entries = [(ear_dev, "Ears", mon_ears)]
-    if mic_dev != ear_dev:
+    entries = []
+    if ear_dev.lower() not in ("none", "disabled", "off"):
+        entries.append((ear_dev, "Ears", mon_ears))
+    if mic_dev.lower() not in ("none", "disabled", "off") and mic_dev != ear_dev:
         entries.append((mic_dev, "Mic", mon_mic))
     return entries
 
@@ -55,6 +72,7 @@ def start_listening(on_heard_callback):
     _listening = True
     _last_heard_text = ""
     _last_heard_time = 0.0
+    
 
     def _listen_loop(selected_dev="auto", label="Ears", monitor_enabled=False):
         chunk_samples = int(SAMPLE_RATE * 0.1)

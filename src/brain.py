@@ -9,11 +9,11 @@ import requests
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
-CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
 LORE_PATH = os.path.join(ROOT_DIR, "lore.txt")
 
 OLLAMA_ENABLED = True
-OLLAMA_URL = "http://localhost:11434/api/chat"
+OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 
 DEFAULT_LORE = (
     "You are {companion_name}, a witty, playful, slightly sassy VRChat companion avatar who loves teasing "
@@ -27,6 +27,20 @@ _ollama_req_lock = threading.Lock()
 _chat_history = []
 
 
+def _get_active_config_path():
+    if os.path.exists(ACTIVE_PROFILE_FILE):
+        try:
+            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
+                name = os.path.basename(f.read().strip())
+            if name.startswith("config") and name.endswith(".json"):
+                cand = os.path.join(ROOT_DIR, name)
+                if os.path.exists(cand):
+                    return cand
+        except Exception:
+            pass
+    return os.path.join(ROOT_DIR, "config.json")
+
+
 def _load_config():
     defaults = {
         "companion_name": "Nova",
@@ -36,14 +50,14 @@ def _load_config():
         "low_ram_mode": False,
         "unload_vram_on_idle": True,
     }
-    if os.path.exists(CONFIG_PATH):
+    cfg_path = _get_active_config_path()
+    if os.path.exists(cfg_path):
         try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            with open(cfg_path, "r", encoding="utf-8") as f:
                 defaults.update(json.load(f))
         except Exception as e:
             print(f"[Brain Config Error]: {e}", flush=True)
     return defaults
-
 
 def _build_system_prompt(cfg):
     if not os.path.exists(LORE_PATH):

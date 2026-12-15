@@ -1,4 +1,4 @@
-# My VRC Companion v2.2
+# My VRC Companion v2.3
 [![CodeQL](https://github.com/MissandeiVR/My_VRC_Companion/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/MissandeiVR/My_VRC_Companion/actions/workflows/github-code-scanning/codeql)
 
 A VRChat Embodied Digital Being companion that runs on an Alt VRChat account—seeing, hearing, speaking, following you, picking up or interacting with items, reacting to headpats/earpulls, toggling avatar clothing/props via OSC, and giving you a live browser dashboard (`http://127.0.0.1:8765`).
@@ -17,6 +17,13 @@ A VRChat Embodied Digital Being companion that runs on an Alt VRChat account—s
 > **Note:** Intended for private / invite-only VRChat instances in accordance with VRChat's Terms of Service. All AI models and `lore.txt` prompts run 100% locally on your own machine—users are solely responsible for their companion's configuration and behavior.
 
 ## What's New
+### v2.3.0-beta
+- **Multi-Config Profile Switching (`config*.json`):** Auto-detects `config.json`, `config1.json`, `config2.json`, etc. in **Personality & Audio** with a **+ Clone Profile** button to swap companion names, TTS voices, Ollama models, and audio setups in one click while protecting all `config*.json` files on updates.
+- **Explore Mode (`/explore` & Voice Triggers):** Say *"go explore"* or run `/explore` to let your companion autonomously wander the room with wall/corner avoidance and `moondream` vision remarks until you call her back (*"come back"*, *"follow"*, or *"stay"*).
+- **`/happy` Command & Expression Trigger:** Trigger a cheerful smile expression via `/happy` or *"look happy"* / *"big smile"*.
+- **Live Console Log Stream & Category Tabs:** Streams `companion.log` live into the dashboard console with clickable filter tabs (`All`, `Voice / Heard`, `Vision / Brain`, `OSC / Hands`, `Errors`).
+- **GitHub Update Host Allowlist & Port Reuse:** Validates GitHub release download hosts via `urllib.parse.urlparse` and enables `allow_reuse_address` on the dashboard HTTP server for clean update restarts.
+
 ### v2.2.0-beta
 - **OS-Specific Setup & Drivers Tab:** Built-in health check for Ollama, AI models (`llama3.2:1b` & `moondream`), Linux PipeWire virtual sinks (`Alt_Ears_Sink` & `Alt_Virtual_Mic`), and Windows virtual audio drivers, plus 1-click setup & safe purge tools.
 - **Locked Audio Routing & Live Monitor Toggles:** Separate selectors for Ear Input, Direct Mic Input, and Virtual Mic Output with `[In use]` detection and **Listen to Ears / Mic / Voice** monitor toggles.

@@ -6,7 +6,7 @@ import time
 import shutil
 import threading
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
@@ -14,34 +14,50 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
 LORE_PATH = os.path.join(ROOT_DIR, "lore.txt")
 AVATARS_PATH = os.path.join(ROOT_DIR, "avatars.json")
 
 DEFAULT_CONFIG = {
     "companion_name": "Nova",
     "master_name": "Creator",
-    "voice_engine": "auto",
-    "polly_voice": "Ivy",
-    "edge_voice": "en-US-AnaNeural",
-    "virtual_mic_sink": "auto",
-    "ear_device": "auto",
-    "mic_device": "auto",
-    "monitor_ears": False,
-    "monitor_mic": False,
-    "monitor_tts": False,
     "osc_send_port": 9010,
     "osc_recv_port": 9011,
-    "max_ram_mb": 4096,
+    "virtual_mic_sink": "auto",
+    "voice_engine": "auto",
+    "aws_region": "us-east-1",
+    "polly_voice": "Ivy",
+    "polly_engine": "neural",
+    "edge_voice": "en-US-AnaNeural",
+    "ollama_chat_model": "llama3.2:1b",
+    "ollama_vision_model": "moondream",
     "low_ram_mode": False,
+    "unload_vram_on_idle": True,
+    "pet_wait_seconds": 18.0,
+    "max_ram_mb": 4096,
+    "wine_prefix": "~/Games/vrchat-alt-prefix",
 }
 
+def _get_active_config_path():
+    if os.path.exists(ACTIVE_PROFILE_FILE):
+        try:
+            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
+                name = os.path.basename(f.read().strip())
+            if name.startswith("config") and name.endswith(".json"):
+                cand = os.path.join(ROOT_DIR, name)
+                if os.path.exists(cand):
+                    return cand
+        except Exception:
+            pass
+    return CONFIG_PATH
+
 DEFAULT_LORE = (
-    "You are a friendly, expressive, curious VRChat digital companion. "
-    "Keep replies natural, warm, concise, and conversational.\n"
+    "You are Nova, a witty, playful, slightly sassy VRChat companion avatar who loves teasing "
+    "Creator (your best friend) while still loyally hanging out with them. "
+    "Give cheeky, fun banter—never mean, just playful sass. "
+    "Keep every reply to 1 short sentence under 15 words with no asterisks, stage directions, or emojis."
 )
-
 DEFAULT_AVATARS = {}
-
 
 def _bootstrap_workspace():
     if not os.path.exists(CONFIG_PATH):
@@ -135,9 +151,10 @@ sys.stderr = _TeeLogger(sys.stderr, _log_fp)
 
 def _load_config():
     defaults = dict(DEFAULT_CONFIG)
-    if os.path.exists(CONFIG_PATH):
+    cfg_path = _get_active_config_path()
+    if os.path.exists(cfg_path):
         try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            with open(cfg_path, "r", encoding="utf-8") as f:
                 defaults.update(json.load(f))
         except Exception:
             pass

@@ -14,7 +14,7 @@ if [ ! -t 0 ]; then
 fi
 
 echo "=================================================="
-echo "   My VRC Companion v2.2.0 - Opening Dashboard..."
+echo "   My VRC Companion v2.3.0 - Opening Dashboard..."
 echo "=================================================="
 
 if [ ! -x "$SCRIPT_DIR/venv/bin/python" ]; then

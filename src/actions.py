@@ -6,8 +6,9 @@ import time
 from pythonosc import dispatcher, osc_server, udp_client
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
-AVATARS_DB_PATH = os.path.join(BASE_DIR, "avatars.json")
+ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
+CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+AVATARS_DB_PATH = os.path.join(ROOT_DIR, "avatars.json")
 
 
 def _load_config():

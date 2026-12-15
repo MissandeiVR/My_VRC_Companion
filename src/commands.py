@@ -38,9 +38,8 @@ def handle_slash_command(raw_text, follower_mod, supervisor):
     parts = text.split(" ", 1)
     cmd = parts[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
-
     if cmd == "/help":
-        print("[Command]: /idle | /wake | /stats | /restart [ears|vision|voice|brain] | /sit | /lay | /stand | /look | /180 | /grab | /drop | /interact | /point | /peace | /thumbsup | /gun | /neutral | /open | /lore <text> | /kill", flush=True)
+        print("[Command]: /idle | /wake | /explore | /happy | /stats | /restart [ears|vision|voice|brain] | /sit | /lay | /stand | /look | /180 | /grab | /drop | /interact | /point | /peace | /thumbsup | /gun | /neutral | /open | /lore <text> | /kill", flush=True)
         return True
     if cmd in ("/kill", "/quit", "/exit"):
         print("[Command]: Shutting down My VRC Companion...", flush=True)
@@ -115,6 +114,15 @@ def handle_slash_command(raw_text, follower_mod, supervisor):
             follower_mod.hands.interact()
         follower_mod.say_line("Boop! *interacts*", priority="chat")
         return True
+    if cmd == "/explore":
+        if hasattr(follower_mod, "set_explore_mode"):
+            follower_mod.set_explore_mode(True)
+        else:
+            follower_mod.handle_input_text("go explore")
+        return True
+    if cmd == "/happy":
+        follower_mod.handle_input_text("/happy")
+        return True    
     if cmd in ("/point", "/peace", "/thumbsup", "/gun", "/neutral", "/open"):
         if getattr(follower_mod, "hands", None):
             g_map = {

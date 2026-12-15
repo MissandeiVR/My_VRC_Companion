@@ -15,7 +15,22 @@ from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_server import ThreadingOSCUDPServer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
+ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
+ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
+
+
+def _get_active_config_path():
+    if os.path.exists(ACTIVE_PROFILE_FILE):
+        try:
+            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
+                name = os.path.basename(f.read().strip())
+            if name.startswith("config") and name.endswith(".json"):
+                cand = os.path.join(ROOT_DIR, name)
+                if os.path.exists(cand):
+                    return cand
+        except Exception:
+            pass
+    return os.path.join(ROOT_DIR, "config.json")
 
 
 def _load_config():
@@ -25,13 +40,15 @@ def _load_config():
         "low_ram_mode": False,
         "pet_wait_seconds": 18.0,
     }
-    if os.path.exists(CONFIG_PATH):
+    cfg_path = _get_active_config_path()
+    if os.path.exists(cfg_path):
         try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            with open(cfg_path, "r", encoding="utf-8") as f:
                 defaults.update(json.load(f))
         except Exception:
             pass
     return defaults
+
 
 
 try:
@@ -77,6 +94,32 @@ turn_override_until = 0.0
 scan_stop_turn_until = 0.0
 back_up_until = 0.0
 auto_lock_center = False
+explore_mode = False
+_explore_turn_dir = 1
+_next_explore_turn = 0.0
+_next_explore_comment = 0.0
+
+
+def set_explore_mode(enabled):
+    global explore_mode, stay_put, is_parked, _next_explore_turn, _next_explore_comment
+    explore_mode = bool(enabled)
+    if explore_mode:
+        stay_put = False
+        is_parked = False
+        _next_explore_turn = time.time() + random.uniform(3.5, 6.5)
+        _next_explore_comment = time.time() + 10.0
+        if actions and actions.current_posture != "stand":
+            actions.stand(resume_tracking=True)
+        react_event(
+            "Your best friend just told you to go explore the room on your own. Give a short excited reply!",
+            "Ooh, going exploring! Shout if you need me~",
+            priority="chat",
+        )
+    else:
+        osc.send_message("/input/LookLeft", 0)
+        osc.send_message("/input/LookRight", 0)
+        osc.send_message("/input/Vertical", 0.0)
+
 latest_frame = None
 clean_frame = None
 actions = None
@@ -431,7 +474,7 @@ _last_crowd_react_time = 0.0
 
 
 def handle_input_text(text):
-    global stay_put, mode_idx, turn_override_until, scan_stop_turn_until, back_up_until, faces_enabled, auto_lock_center, _last_crowd_react_time
+    global scan_stop_turn_until, back_up_until, turn_override_until, prev_gray_small, stuck_frames, explore_mode, _explore_turn_dir, _next_explore_turn, _next_explore_comment
     raw_txt = text.strip()
     lower = raw_txt.lower().strip(".,!?")
 
@@ -514,17 +557,31 @@ def handle_input_text(text):
         say_line("Facial expressions are back on!", priority="chat")
         return
 
+
+    if any(w in lower for w in ["/happy", "be happy", "look happy", "big smile"]):
+        if actions:
+            actions.set_expression("happy", 4.0)
+        react_event("Your best friend asked you to look happy. Give a short cheerful reply!", "Yay! *smiles brightly*", priority="chat")
+        return
+
+    if any(w in lower for w in ["/explore", "go explore", "explore around", "wander around", "look around the room"]):
+        set_explore_mode(True)
+        return
+
     if any(w in lower for w in ["stay", "wait", "stop", "freeze", "hold on", "don't move", "dont move"]):
         stay_put = True
+        explore_mode = False
         react_event("Your best friend told you to stay right where you are. Give a short sassy agreement.", "Fine, I will stay right here!", priority="chat")
         return
 
     if any(w in lower for w in ["follow them", "lock target", "in front of you", "new target", "follow this person"]):
         auto_lock_center = True
+        explore_mode = False
         return
 
-    if any(w in lower for w in ["follow", "come", "let's go", "lets go", "with me"]):
+    if any(w in lower for w in ["follow", "come", "come back", "let's go", "lets go", "with me"]):
         stay_put = False
+        explore_mode = False
         if actions and actions.current_posture != "stand":
             actions.stand(resume_tracking=True)
         react_event("Your best friend told you to follow them again. Give a short playful reply.", "Alright, right behind you!", priority="chat")
@@ -717,7 +774,7 @@ stuck_frames = 0
 
 
 def pick_color(event, x, y, flags, param):
-    global target_hsv, last_seen_time, is_parked, latest_frame
+    global target_hsv, last_seen_time, is_parked
     if event == cv2.EVENT_LBUTTONDOWN and latest_frame is not None:
         y1, y2 = max(0, y - 2), min(latest_frame.shape[0], y + 3)
         x1, x2 = max(0, x - 2), min(latest_frame.shape[1], x + 3)
@@ -750,7 +807,7 @@ def prompt_chat_input():
 def run_vision_loop(stop_event=None):
     global latest_frame, clean_frame, auto_lock_center, target_hsv, last_seen_side, last_seen_time
     global is_scanning, is_parked, is_turning, frame_count, mode_idx, faces_enabled, ears_muted
-    global scan_stop_turn_until, back_up_until, prev_gray_small, stuck_frames
+    global scan_stop_turn_until, back_up_until, turn_override_until, prev_gray_small, stuck_frames, explore_mode, _explore_turn_dir, _next_explore_turn, _next_explore_comment
 
     cap = DirectWindowCapture()
     window_name = "Alt Vision Tracker (Click Target | M: Mode | E: Ears | T: Type | Q: Quit)"
@@ -895,6 +952,21 @@ def run_vision_loop(stop_event=None):
                         cv2.putText(frame, "LOOKING FOR YOU...", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 165, 255), 2)
                     elif time_lost > (SCAN_DELAY_SEC + MAX_SCAN_SEC):
                         cv2.putText(frame, "WAITING...", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 255), 2)
+            elif explore_mode and not stay_put:
+                move = 0.65
+                now = time.time()
+                if now >= _next_explore_turn:
+                    _explore_turn_dir = random.choice([-1, 1])
+                    turn_override_until = now + random.uniform(0.55, 1.15)
+                    _next_explore_turn = now + random.uniform(4.0, 7.5)
+                if now >= _next_explore_comment and BRAIN_AVAILABLE and latest_frame is not None:
+                    _next_explore_comment = now + 22.0
+                    def _explore_look():
+                        desc = brain.ask_vision(clean_frame if clean_frame is not None else latest_frame, "what interesting thing do you see while exploring")
+                        if desc and explore_mode:
+                            say_line(desc, priority="chat")
+                    threading.Thread(target=_explore_look, daemon=True).start()
+                cv2.putText(frame, "EXPLORING ROOM... (SAY 'COME BACK' TO STOP)", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (255, 200, 0), 2)
             else:
                 cv2.putText(frame, "CLICK TARGET TO LOCK | VOICE & /COMMANDS READY", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 220, 255), 2)
 
@@ -960,9 +1032,12 @@ def run_vision_loop(stop_event=None):
         osc.send_message("/input/LookRight", 0)
         osc.send_message("/input/Vertical", 0.0)
         osc.send_message("/chatbox/input", ["Taking a break!", True])
-        cap.release()
-        cv2.destroyAllWindows()
-        gc.collect()
+        if cap is not None and hasattr(cap, "release"):
+            cap.release()
+        try:
+            cv2.destroyAllWindows()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

@@ -17,7 +17,10 @@
   /idle              - Put companion into low-power idle sleep mode
   /wake              - Wake companion up from idle sleep mode
   /lore <text>       - Update companion personality/lore live without restarting
+  /explore / go explore - Autonomously wander the room with vision remarks until called back ("come back")
+  /happy / look happy   - Trigger a cheerful smile expression and playful reply
   (anything else)    - Chat normally with them
+  
 
 === HOT-RESTART SUBSYSTEMS (VOICE OR DASHBOARD) ===
   /restart ears      - Or say "restart ears" (reconnects audio input/mic)
