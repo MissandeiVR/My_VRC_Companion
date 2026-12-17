@@ -3,6 +3,10 @@
 
 A VRChat Embodied Digital Being companion that runs on an Alt VRChat account—seeing, hearing, speaking, following you, picking up or interacting with items, reacting to headpats/earpulls, toggling avatar clothing/props via OSC, and giving you a live browser dashboard (`http://127.0.0.1:8765`).
 
+## Hardware Notes & Disclaimer
+- **Minimum Tested Specs:** 8 GB+ system RAM (16 GB+ recommended when running VRChat + local Ollama models simultaneously).
+- **Use at Your Own Risk:** This project is provided as-is for testing and personal use. Running local AI models alongside VRChat puts heavy load on your CPU, RAM, and GPU—always monitor system temperatures and close heavy background apps on lower-spec systems.
+
 ## Quick Start (Windows & Linux)
 1. **Download & Extract** the latest release (`My_VRC_Companion`).
 2. **Launch the Companion:**
