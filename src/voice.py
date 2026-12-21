@@ -7,9 +7,9 @@ import hashlib
 import subprocess
 import threading
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
-ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
+from paths import ROOT_DIR, get_active_config_path
+from config import load_config as _load_config
+
 ROOTKEY_PATH = os.path.join(ROOT_DIR, "rootkey.csv")
 CACHE_DIR = os.path.join(ROOT_DIR, "voice_cache")
 SOUNDS_DIR = os.path.join(ROOT_DIR, "sounds")
@@ -20,40 +20,6 @@ os.makedirs(SOUNDS_DIR, exist_ok=True)
 _speech_lock = threading.Lock()
 _polly_client = None
 _polly_creds = (None, None, None)
-
-
-def _get_active_config_path():
-    if os.path.exists(ACTIVE_PROFILE_FILE):
-        try:
-            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
-                name = os.path.basename(f.read().strip())
-            if name.startswith("config") and name.endswith(".json"):
-                cand = os.path.join(ROOT_DIR, name)
-                if os.path.exists(cand):
-                    return cand
-        except Exception:
-            pass
-    return os.path.join(ROOT_DIR, "config.json")
-
-
-def _load_config():
-    defaults = {
-        "virtual_mic_sink": "auto",
-        "voice_engine": "auto",
-        "aws_region": "us-east-1",
-        "polly_voice": "Ivy",
-        "polly_engine": "neural",
-        "edge_voice": "en-US-AnaNeural",
-        "monitor_tts": False,
-    }
-    cfg_path = _get_active_config_path()
-    if os.path.exists(cfg_path):
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                defaults.update(json.load(f))
-        except Exception as e:
-            print(f"[Voice Config Error]: {e}", flush=True)
-    return defaults
 
 
 def _resolve_output_sink(sink_name):
@@ -124,21 +90,52 @@ def _get_polly(region):
         return None
 
 
+_active_audio_procs = []
+_procs_lock = threading.Lock()
+
+
+def stop_speaking():
+    global _speaking_until
+    _speaking_until = 0.0
+    with _procs_lock:
+        for p in list(_active_audio_procs):
+            try:
+                p.terminate()
+            except Exception:
+                pass
+        _active_audio_procs.clear()
+
+
+def _run_tracked_cmd(cmd, env=None):
+    proc = None
+    try:
+        proc = subprocess.Popen(cmd, env=env)
+        with _procs_lock:
+            _active_audio_procs.append(proc)
+        proc.wait()
+    except Exception:
+        pass
+    finally:
+        with _procs_lock:
+            if proc is not None and proc in _active_audio_procs:
+                _active_audio_procs.remove(proc)
+
+
 def _play_single_target(filepath, target_sink):
     if sys.platform.startswith("linux"):
         dev_args = [f"--device={target_sink}"] if target_sink else []
         if filepath.endswith(".ogg") or filepath.endswith(".wav"):
-            subprocess.run(["paplay"] + dev_args + [filepath], check=False)
+            _run_tracked_cmd(["paplay"] + dev_args + [filepath])
         else:
             env = os.environ.copy()
             if target_sink:
                 env["PULSE_SINK"] = target_sink
             if subprocess.call(["which", "pw-play"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
-                subprocess.run(["pw-play", filepath], env=env, check=False)
+                _run_tracked_cmd(["pw-play", filepath], env=env)
             elif subprocess.call(["which", "ffplay"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
-                subprocess.run(["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", filepath], env=env, check=False)
+                _run_tracked_cmd(["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", filepath], env=env)
             elif subprocess.call(["which", "mpg123"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
-                subprocess.run(["mpg123", "-q", filepath], env=env, check=False)
+                _run_tracked_cmd(["mpg123", "-q", filepath], env=env)
     else:
         try:
             import sounddevice as sd
@@ -276,9 +273,19 @@ def _speak_worker(text):
             _speak_offline(clean_text, sink)
 
     _speaking_until = time.time() + 2.2
-
+_last_queued_text = ""
+_last_queued_time = 0.0
 
 def speak(text):
+    global _last_queued_text, _last_queued_time
+    clean = text.strip().lower()
+    if not clean:
+        return
+    now = time.time()
+    if clean == _last_queued_text and (now - _last_queued_time) < 4.0:
+        return
+    _last_queued_text = clean
+    _last_queued_time = now
     threading.Thread(target=_speak_worker, args=(text,), daemon=True).start()
 
 

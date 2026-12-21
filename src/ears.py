@@ -9,9 +9,8 @@ import numpy as np
 import sounddevice as sd
 import speech_recognition as sr
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
-ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
+from paths import get_active_config_path
+from config import load_config as _load_config
 
 SAMPLE_RATE = 16000
 SILENCE_THRESHOLD = 850
@@ -20,41 +19,27 @@ MIN_SPEECH_SEC = 0.6
 
 recognizer = sr.Recognizer()
 _listening = True
+_listen_gen = 0
+_active_ear_procs = []
+_ear_procs_lock = threading.Lock()
 
 
 def stop_listening():
-    global _listening
+    global _listening, _listen_gen
     _listening = False
-
-
-def _get_active_config_path():
-    if os.path.exists(ACTIVE_PROFILE_FILE):
-        try:
-            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
-                name = os.path.basename(f.read().strip())
-            if name.startswith("config") and name.endswith(".json"):
-                cand = os.path.join(ROOT_DIR, name)
-                if os.path.exists(cand):
-                    return cand
-        except Exception:
-            pass
-    return os.path.join(ROOT_DIR, "config.json")
-
-
-def _load_cfg():
-    cfg_path = _get_active_config_path()
-    if os.path.exists(cfg_path):
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as cf:
-                return json.load(cf)
-        except Exception:
-            pass
-    return {}
+    _listen_gen += 1
+    with _ear_procs_lock:
+        for p in list(_active_ear_procs):
+            try:
+                p.terminate()
+            except Exception:
+                pass
+        _active_ear_procs.clear()
 
 
 def _get_selected_inputs():
     """Returns configured (device_id, role_label, monitor_flag) tuples."""
-    cfg = _load_cfg()
+    cfg = _load_config()
     ear_dev = str(cfg.get("ear_device", "auto")).strip()
     mic_dev = str(cfg.get("mic_device", "auto")).strip()
     mon_ears = bool(cfg.get("monitor_ears", False))
@@ -68,11 +53,12 @@ def _get_selected_inputs():
 
 
 def start_listening(on_heard_callback):
-    global _listening
+    stop_listening()
+    global _listening, _listen_gen
     _listening = True
+    my_gen = _listen_gen
     _last_heard_text = ""
     _last_heard_time = 0.0
-    
 
     def _listen_loop(selected_dev="auto", label="Ears", monitor_enabled=False):
         chunk_samples = int(SAMPLE_RATE * 0.1)
@@ -117,6 +103,8 @@ def start_listening(on_heard_callback):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
             )
+            with _ear_procs_lock:
+                _active_ear_procs.append(proc)
             if monitor_enabled:
                 try:
                     mon_proc = subprocess.Popen(
@@ -124,6 +112,8 @@ def start_listening(on_heard_callback):
                         stdin=subprocess.PIPE,
                         stderr=subprocess.DEVNULL,
                     )
+                    with _ear_procs_lock:
+                        _active_ear_procs.append(mon_proc)
                 except Exception:
                     mon_proc = None
 
@@ -134,7 +124,7 @@ def start_listening(on_heard_callback):
         silence_time = 0.0
 
         try:
-            while _listening:
+            while _listening and my_gen == _listen_gen:
                 if os.name == "nt":
                     raw, _ = sd_stream.read(chunk_samples)
                     raw = bytes(raw)
@@ -158,7 +148,7 @@ def start_listening(on_heard_callback):
 
                 try:
                     import voice as _v
-                    if _v.is_speaking_now():
+                    if _v.is_speaking_now() and len(audio_frames) > 22:
                         audio_frames = []
                         is_speaking = False
                         silence_time = 0.0
@@ -195,13 +185,18 @@ def start_listening(on_heard_callback):
                                     audio = sr.AudioData(buf.getvalue(), SAMPLE_RATE, 2)
                                     text = recognizer.recognize_google(audio)
                                     heard = text.strip()
-                                    if heard:
+                                    if heard and my_gen == _listen_gen:
                                         try:
                                             import voice as _v
-                                            if _v.is_speaking_now():
-                                                return
                                             last = getattr(_v, "last_spoken_text", "")
-                                            if last and len(heard) >= 8 and heard.lower() in last:
+                                            if last and len(heard) >= 6 and heard.lower() in last:
+                                                return
+                                            low_h = heard.lower().strip(".,!?")
+                                            is_priority_stop = any(
+                                                k == low_h or low_h.startswith(k + " ") or low_h.endswith(" " + k)
+                                                for k in ("stop", "come back", "halt", "quiet", "hush", "stay", "freeze")
+                                            )
+                                            if _v.is_speaking_now() and not is_priority_stop:
                                                 return
                                         except Exception:
                                             pass

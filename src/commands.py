@@ -2,9 +2,7 @@ import os
 import time
 import threading
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
-LORE_PATH = os.path.join(ROOT_DIR, "lore.txt")
+from paths import LORE_PATH
 
 
 def handle_slash_command(raw_text, follower_mod, supervisor):

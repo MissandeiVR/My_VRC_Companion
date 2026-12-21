@@ -10,3 +10,8 @@ psutil
 requests
 soundfile
 pyttsx3
+pywebview
+PySide6; sys_platform == "linux"
+qtpy; sys_platform == "linux"
+
+

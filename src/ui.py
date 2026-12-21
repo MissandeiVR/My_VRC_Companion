@@ -14,11 +14,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import cv2
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
-CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
-ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
-LORE_PATH = os.path.join(ROOT_DIR, "lore.txt")
+from paths import ROOT_DIR, DATA_DIR, CONFIG_PATH, ACTIVE_PROFILE_FILE, LORE_PATH, get_active_config_path
+from config import load_config as _load_config, save_config
+
 CHEATSHEET_PATH = os.path.join(ROOT_DIR, "CHEATSHEET.txt")
 CACHE_DIR = os.path.join(ROOT_DIR, "voice_cache")
 
@@ -32,23 +30,11 @@ ALLOWED_UPDATE_HOSTS = {
     "release-assets." + "githubusercontent.com",
 }
 
-def _get_active_config_path():
-    if os.path.exists(ACTIVE_PROFILE_FILE):
-        try:
-            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
-                name = os.path.basename(f.read().strip())
-            if name.startswith("config") and name.endswith(".json"):
-                cand = os.path.join(ROOT_DIR, name)
-                if os.path.exists(cand):
-                    return cand
-        except Exception:
-            pass
-    return CONFIG_PATH
 
 def _list_config_profiles():
     found = ["config.json"]
     try:
-        for fn in sorted(os.listdir(ROOT_DIR)):
+        for fn in sorted(os.listdir(DATA_DIR)):
             if fn.startswith("config") and fn.endswith(".json") and fn != "config.json":
                 found.append(fn)
     except Exception:
@@ -225,7 +211,6 @@ def _check_driver_status():
             pass
         ears_sink = "Alt_Ears_Sink" in sinks_out
         mic_sink = "Alt_Virtual_Mic" in sinks_out
-        ydotool_ok = shutil.which("ydotool") is not None
         espeak_ok = shutil.which("espeak-ng") is not None or shutil.which("espeak") is not None
 
         status["items"].extend([
@@ -240,12 +225,6 @@ def _check_driver_status():
                 "name": "PipeWire Sink: Alt_Virtual_Mic",
                 "installed": mic_sink,
                 "detail": "Active in PipeWire" if mic_sink else "Not active — routes companion TTS into VRChat mic",
-            },
-            {
-                "id": "ydotool",
-                "name": "Wayland Input Helper (ydotool)",
-                "installed": ydotool_ok,
-                "detail": "Installed" if ydotool_ok else "Optional — enables walking/jumping in Wayland",
             },
             {
                 "id": "espeak",
@@ -348,19 +327,6 @@ def _run_setup_action(action, extra=""):
                 subprocess.Popen(["winget", "install", "-e", "--id", "Ollama.Ollama", "--accept-package-agreements", "--accept-source-agreements"])
                 return True, "Launched winget installer for Ollama — follow any Windows prompt!"
 
-        elif action == "install_linux_helpers" and is_linux:
-            if shutil.which("rpm-ostree"):
-                return True, "On Bazzite/immutable Fedora, run in terminal: rpm-ostree install ydotool espeak-ng (or use Flatpak/Homebrew)."
-            elif shutil.which("dnf"):
-                subprocess.Popen(["pkexec", "dnf", "install", "-y", "ydotool", "espeak-ng"])
-                return True, "Installing ydotool & espeak-ng via dnf..."
-            elif shutil.which("apt-get"):
-                subprocess.Popen(["pkexec", "apt-get", "install", "-y", "ydotool", "espeak-ng"])
-                return True, "Installing ydotool & espeak-ng via apt..."
-            elif shutil.which("pacman"):
-                subprocess.Popen(["pkexec", "pacman", "-S", "--noconfirm", "ydotool", "espeak-ng"])
-                return True, "Installing ydotool & espeak-ng via pacman..."
-            return False, "Unsupported package manager — install ydotool and espeak-ng manually."
 
         elif action == "install_win_driver" and not is_linux:
             pkg = "VB-Audio.Voicemeeter" if extra == "voicemeeter" else "VB-Audio.Cable"
@@ -463,46 +429,15 @@ def _list_audio_devices():
     return inputs, outputs
 
 
-def _load_config():
-    defaults = {
-        "companion_name": "Nova",
-        "master_name": "Creator",
-        "voice_engine": "auto",
-        "virtual_mic_sink": "auto",
-        "ear_device": "auto",
-        "mic_device": "auto",
-        "monitor_ears": False,
-        "monitor_mic": False,
-        "monitor_tts": False,
-        "polly_voice": "Ivy",
-        "edge_voice": "en-US-AnaNeural",
-        "low_ram_mode": False,
-        "unload_vram_on_idle": True,
-        "max_ram_mb": 4096,
-    }
-    cfg_path = _get_active_config_path()
-    if os.path.exists(cfg_path):
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                defaults.update(json.load(f))
-        except Exception:
-            pass
-    return defaults
-
-
 def _save_config(cfg):
-    try:
-        with open(_get_active_config_path(), "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
-    except Exception as e:
-        print(f"[UI Config Save Error]: {e}", flush=True)
+    save_config(cfg)
 
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>My VRC Companion v2.3.0</title>
+<title>My VRC Companion v2.3.1</title>
 <style>
   body { background:#18191c; color:#e6e6e6; font-family:system-ui,sans-serif; margin:0; padding:14px; }
   .top { display:flex; justify-content:space-between; align-items:center; background:#202225; padding:10px 16px; border-radius:8px; margin-bottom:12px; }
@@ -690,7 +625,6 @@ HTML_PAGE = """<!DOCTYPE html>
       <button class="success" onclick="runSetup('setup_pipewire')">Setup PipeWire Virtual Sinks (Alt_Ears_Sink & Alt_Virtual_Mic)</button>
       <button class="primary" onclick="runSetup('install_ollama')">Install Ollama Engine</button>
       <button class="primary" onclick="runSetup('pull_models')">Pull AI Models (llama3.2:1b + moondream)</button>
-      <button onclick="runSetup('install_linux_helpers')">Install ydotool + espeak-ng</button>
     </div>
 
     <div class="card" id="winSetupCard" style="display:none;">
@@ -724,7 +658,7 @@ HTML_PAGE = """<!DOCTYPE html>
         Checks <b>MissandeiVR/My_VRC_Companion</b> on GitHub for newer releases without overwriting your <code>config.json</code>, <code>lore.txt</code>, or <code>avatars.json</code>.
       </p>
       <button class="primary" id="btnCheckUpd" onclick="checkAppUpdate()">Check for App Updates</button>
-      <span id="updStatusText" style="margin-left:10px; font-size:13px; color:#b9bbbe;">Current version: v2.3.0</span>
+      <span id="updStatusText" style="margin-left:10px; font-size:13px; color:#b9bbbe;">Current version: v2.3.1</span>
     </div>
   </div>
 
@@ -1019,7 +953,7 @@ setInterval(async () => {
   try {
     const r = await fetch('/api/status');
     const d = await r.json();
-    document.getElementById('statusBar').innerText = `${d.name} v${d.version || '2.3.0'} | Status: ${d.status} | Voice: ${d.mode} | Ears: ${d.ears} | RAM: ${d.ram} MB`;
+    document.getElementById('statusBar').innerText = `${d.name} v${d.version || '2.3.1'} | Status: ${d.status} | Voice: ${d.mode} | Ears: ${d.ears} | RAM: ${d.ram} MB`;
   } catch(e) {}
   try {
     const lr = await fetch('/api/logs');
@@ -1038,7 +972,7 @@ setInterval(async () => {
 
 def launch_dashboard(follower_mod, supervisor):
     act = getattr(follower_mod, "actions", None)
-    cur_ver = getattr(supervisor, "app_version", "2.3.0")
+    cur_ver = getattr(supervisor, "app_version", "2.3.1")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -1056,7 +990,7 @@ def launch_dashboard(follower_mod, supervisor):
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/":
                 cfg = _load_config()
-                page = HTML_PAGE.replace("My VRC Companion v2.3.0", f"{cfg.get('companion_name', 'Nova')} — My VRC Companion v{cur_ver}").encode("utf-8")
+                page = HTML_PAGE.replace("My VRC Companion v2.3.1", f"{cfg.get('companion_name', 'Nova')} — My VRC Companion v{cur_ver}").encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(page)))
@@ -1099,7 +1033,7 @@ def launch_dashboard(follower_mod, supervisor):
                 cfg["audio_inputs"] = ins
                 cfg["audio_outputs"] = outs
                 cfg["profiles"] = _list_config_profiles()
-                cfg["active_profile"] = os.path.basename(_get_active_config_path())
+                cfg["active_profile"] = os.path.basename(get_active_config_path())
                 self._send_json(cfg)
             elif parsed.path == "/api/driver_status":
                 self._send_json(_check_driver_status())
@@ -1111,6 +1045,14 @@ def launch_dashboard(follower_mod, supervisor):
                 self._send_json({"text": txt})
             elif parsed.path == "/api/check_app_update":
                 self._send_json(_check_github_release(cur_ver))
+            elif parsed.path == "/api/params":
+                rescan = "rescan=1" in parsed.query
+                params = act.scan_latest_avatar_osc() if (act and rescan) else (getattr(act, "avatar_parameters", []) if act else [])
+                self._send_json({
+                    "id": getattr(act, "current_avatar_id", None) if act else None,
+                    "name": getattr(act, "current_avatar_name", "Unknown Avatar") if act else "Unknown Avatar",
+                    "params": params,
+                })
             elif parsed.path == "/api/logs":
                 log_path = os.path.join(ROOT_DIR, "companion.log")
                 lines = []
@@ -1262,7 +1204,7 @@ def launch_dashboard(follower_mod, supervisor):
                 self._send_json({"ok": True})
             elif self.path == "/api/select_profile":
                 prof = os.path.basename(str(body.get("profile", "config.json")).strip())
-                if prof.startswith("config") and prof.endswith(".json") and os.path.exists(os.path.join(ROOT_DIR, prof)):
+                if prof.startswith("config") and prof.endswith(".json") and os.path.exists(os.path.join(DATA_DIR, prof)):
                     with open(ACTIVE_PROFILE_FILE, "w", encoding="utf-8") as f:
                         f.write(prof)
                     supervisor.restart_brain()
@@ -1277,9 +1219,9 @@ def launch_dashboard(follower_mod, supervisor):
                     self._send_json({"ok": False, "error": "Enter a short profile suffix (e.g. 1 or alt)."})
                 else:
                     fname = f"config{raw}.json" if not raw.startswith("config") else f"{raw}.json"
-                    dst = os.path.join(ROOT_DIR, fname)
+                    dst = os.path.join(DATA_DIR, fname)
                     if not os.path.exists(dst):
-                        shutil.copy2(_get_active_config_path(), dst)
+                        shutil.copy2(get_active_config_path(), dst)
                     with open(ACTIVE_PROFILE_FILE, "w", encoding="utf-8") as f:
                         f.write(fname)
                     self._send_json({"ok": True, "active": fname})
@@ -1298,9 +1240,63 @@ def launch_dashboard(follower_mod, supervisor):
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     url = f"http://127.0.0.1:{port}"
     print(f"[Dashboard]: Web UI live at {url}", flush=True)
-    if "--no-browser" not in sys.argv:
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+
+    def _open_standalone_fallback():
+        if sys.platform.startswith("linux"):
+            for browser_cmd in (
+                ["firefox", "--new-window", url],
+                ["flatpak", "run", "org.mozilla.firefox", "--new-window", url],
+                ["chromium", f"--app={url}"],
+                ["google-chrome", f"--app={url}"],
+                ["brave-browser", f"--app={url}"],
+            ):
+                if shutil.which(browser_cmd[0]):
+                    try:
+                        subprocess.Popen(browser_cmd, start_new_session=True)
+                        return
+                    except Exception:
+                        pass
+        else:
+            for edge_or_chrome in (
+                os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+                os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+                os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+            ):
+                if os.path.exists(edge_or_chrome):
+                    try:
+                        subprocess.Popen([edge_or_chrome, f"--app={url}"])
+                        return
+                    except Exception:
+                        pass
+        webbrowser.open_new(url)
+
+    if "--no-browser" in sys.argv:
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        return
+
     try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
+        if sys.platform.startswith("linux"):
+            os.environ.setdefault("WEBKIT_DISABLE_COMPOSITING_MODE", "1")
+            os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+            os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
+        import webview
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cfg = _load_config()
+        win_title = f"{cfg.get('companion_name', 'Nova')} — My VRC Companion"
+        webview.create_window(win_title, url, width=1240, height=880, min_size=(960, 680))
+        webview.start()
+        if hasattr(supervisor, "shutdown"):
+            supervisor.shutdown()
+        else:
+            os._exit(0)
+    except Exception as e:
+        print(f"[Dashboard]: Native window unavailable ({e}), opening standalone window...", flush=True)
+        threading.Timer(0.6, _open_standalone_fallback).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+

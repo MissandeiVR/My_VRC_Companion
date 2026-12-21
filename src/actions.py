@@ -1,36 +1,14 @@
 import os
+import osc
 import glob
 import json
 import threading
 import time
-from pythonosc import dispatcher, osc_server, udp_client
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
-CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+from paths import ROOT_DIR, get_active_config_path
+from config import load_config as _load_config
 AVATARS_DB_PATH = os.path.join(ROOT_DIR, "avatars.json")
 
-
-def _load_config():
-    defaults = {
-        "osc_send_port": 9010,
-        "osc_recv_port": 9011,
-        "wine_prefix": "~/Games/vrchat-alt-prefix",
-        "pet_wait_seconds": 18.0,
-    }
-    if os.path.exists(CONFIG_PATH):
-        try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                defaults.update(json.load(f))
-        except Exception:
-            pass
-    return defaults
-
-
-_cfg = _load_config()
-OSC_IN_PORT = int(_cfg.get("osc_send_port", 9010))
-OSC_OUT_PORT = int(_cfg.get("osc_recv_port", 9011))
-osc_client = udp_client.SimpleUDPClient("127.0.0.1", OSC_IN_PORT)
 
 BUILTIN_VRC_PARAMS = {
     "Viseme", "Voice", "GestureLeft", "GestureLeftWeight", "GestureRight", "GestureRightWeight",
@@ -171,56 +149,41 @@ class CompanionActions:
             print(f"[Avatar OSC Scan Error]: {e}", flush=True)
             return []
 
+
     def send_param(self, param_name, value):
-        addr = param_name if param_name.startswith("/") else f"/avatar/parameters/{param_name}"
-        osc_client.send_message(addr, value)
+        osc.send_param(param_name, value)
 
     # --- 1. POSTURES (GoGo Loco / GoGo Loco Beyond + Non-GoGo Fallback) ---
     def _has_gogo(self):
         return any(p.get("name", "").startswith("Go/") for p in self.avatar_parameters)
 
     def _send_desktop_key(self, key_char):
+        """Sends Crouch ('c'), Prone ('z'), or Jump ('space') strictly via VRChat OSC."""
         if not _load_config().get("faces_enabled", True):
             return
-        import subprocess, shutil
+        addr = {
+            "c": "/input/Crouch",
+            "z": "/input/Prone",
+            "space": "/input/Jump",
+        }.get(key_char.lower())
+        if not addr:
+            return
         try:
-            if shutil.which("ydotool"):
-                kc = {"c": "46", "z": "44", "space": "57"}.get(key_char.lower())
-                if kc:
-                    if shutil.which("wmctrl"):
-                        subprocess.run(["wmctrl", "-a", "VRChat"], check=False)
-                        time.sleep(0.08)
-                    subprocess.run(["ydotool", "key", f"{kc}:1", f"{kc}:0"], check=False)
-                    return
-            if shutil.which("xdotool"):
-                prev = subprocess.run(["xdotool", "getactivewindow"], capture_output=True, text=True).stdout.strip()
-                wins = subprocess.run(["xdotool", "search", "--name", "VRChat"], capture_output=True, text=True).stdout.splitlines()
-                if wins:
-                    target_win = wins[-1]
-                    subprocess.run(["xdotool", "windowactivate", "--sync", target_win], check=False)
-                    time.sleep(0.06)
-                    subprocess.run(["xdotool", "key", "--clearmodifiers", key_char], check=False)
-                    time.sleep(0.06)
-                    if prev and prev != target_win:
-                        subprocess.run(["xdotool", "windowactivate", prev], check=False)
-                    return
-            if os.name == "nt":
-                import ctypes
-                vk = {"c": 0x43, "z": 0x5A, "space": 0x20}.get(key_char.lower(), 0x43)
-                ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
-                time.sleep(0.05)
-                ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+            osc.send_input(addr, 1)
+            time.sleep(0.08)
+            osc.send_input(addr, 0)
         except Exception as e:
-            print(f"[Posture Fallback]: Could not send key '{key_char}': {e}", flush=True)
+            print(f"[Posture OSC]: Could not send '{addr}': {e}", flush=True)
+
 
     def _trigger_gogo_pose(self, emote_id):
         def _pulse():
-            osc_client.send_message("/avatar/parameters/Go/Pose", False)
+            osc.send_message("/avatar/parameters/Go/Pose", False)
             time.sleep(0.06)
-            osc_client.send_message("/avatar/parameters/VRCEmote", int(emote_id))
-            osc_client.send_message("/avatar/parameters/Go/Pose", True)
+            osc.send_message("/avatar/parameters/VRCEmote", int(emote_id))
+            osc.send_message("/avatar/parameters/Go/Pose", True)
             time.sleep(0.25)
-            osc_client.send_message("/avatar/parameters/VRCEmote", 0)
+            osc.send_message("/avatar/parameters/VRCEmote", 0)
         threading.Thread(target=_pulse, daemon=True).start()
 
     def sit(self, sit_emote_id=246):
@@ -234,12 +197,12 @@ class CompanionActions:
             self._send_desktop_key("c")
             return
         def _sit_seq():
-            osc_client.send_message("/avatar/parameters/VRCEmote", 255)
-            osc_client.send_message("/avatar/parameters/Go/Pose", False)
+            osc.send_message("/avatar/parameters/VRCEmote", 255)
+            osc.send_message("/avatar/parameters/Go/Pose", False)
             time.sleep(0.15)
-            osc_client.send_message("/avatar/parameters/VRCEmote", 0)
-            osc_client.send_message("/avatar/parameters/Go/Prone", False)
-            osc_client.send_message("/avatar/parameters/Go/Crouch", False)
+            osc.send_message("/avatar/parameters/VRCEmote", 0)
+            osc.send_message("/avatar/parameters/Go/Prone", False)
+            osc.send_message("/avatar/parameters/Go/Crouch", False)
             self._trigger_gogo_pose(sit_emote_id)
         threading.Thread(target=_sit_seq, daemon=True).start()
 
@@ -254,12 +217,12 @@ class CompanionActions:
             self._send_desktop_key("z")
             return
         def _lay_seq():
-            osc_client.send_message("/avatar/parameters/VRCEmote", 255)
-            osc_client.send_message("/avatar/parameters/Go/Pose", False)
+            osc.send_message("/avatar/parameters/VRCEmote", 255)
+            osc.send_message("/avatar/parameters/Go/Pose", False)
             time.sleep(0.15)
-            osc_client.send_message("/avatar/parameters/VRCEmote", 0)
-            osc_client.send_message("/avatar/parameters/Go/Crouch", False)
-            osc_client.send_message("/avatar/parameters/Go/Prone", False)
+            osc.send_message("/avatar/parameters/VRCEmote", 0)
+            osc.send_message("/avatar/parameters/Go/Crouch", False)
+            osc.send_message("/avatar/parameters/Go/Prone", False)
             self._trigger_gogo_pose(lay_emote_id)
         threading.Thread(target=_lay_seq, daemon=True).start()
 
@@ -275,17 +238,17 @@ class CompanionActions:
                 self.on_pause_tracking(False)
             return
         def _reset_pose():
-            osc_client.send_message("/avatar/parameters/VRCEmote", 255)
-            osc_client.send_message("/avatar/parameters/Go/Pose", False)
+            osc.send_message("/avatar/parameters/VRCEmote", 255)
+            osc.send_message("/avatar/parameters/Go/Pose", False)
             time.sleep(0.25)
-            osc_client.send_message("/avatar/parameters/VRCEmote", 0)
+            osc.send_message("/avatar/parameters/VRCEmote", 0)
         threading.Thread(target=_reset_pose, daemon=True).start()
-        osc_client.send_message("/avatar/parameters/Go/Stationary", False)
-        osc_client.send_message("/avatar/parameters/Go/Crouch", False)
-        osc_client.send_message("/avatar/parameters/Go/CrouchIdle", 0)
-        osc_client.send_message("/avatar/parameters/Go/Prone", False)
-        osc_client.send_message("/avatar/parameters/Go/ProneIdle", 0)
-        osc_client.send_message("/avatar/parameters/Go/StandIdle", 0)
+        osc.send_message("/avatar/parameters/Go/Stationary", False)
+        osc.send_message("/avatar/parameters/Go/Crouch", False)
+        osc.send_message("/avatar/parameters/Go/CrouchIdle", 0)
+        osc.send_message("/avatar/parameters/Go/Prone", False)
+        osc.send_message("/avatar/parameters/Go/ProneIdle", 0)
+        osc.send_message("/avatar/parameters/Go/StandIdle", 0)
         if resume_tracking and self.on_pause_tracking:
             self.on_pause_tracking(False)
 
@@ -293,50 +256,50 @@ class CompanionActions:
     def manual_move(self, vertical=0.0, horizontal=0.0, look_horizontal=0.0, duration=0.45):
         def _step():
             if vertical != 0.0:
-                osc_client.send_message("/input/Vertical", float(vertical))
+                osc.send_message("/input/Vertical", float(vertical))
             if horizontal != 0.0:
-                osc_client.send_message("/input/Horizontal", float(horizontal))
+                osc.send_message("/input/Horizontal", float(horizontal))
             if look_horizontal < 0:
-                osc_client.send_message("/input/LookLeft", 1)
+                osc.send_message("/input/LookLeft", 1)
             elif look_horizontal > 0:
-                osc_client.send_message("/input/LookRight", 1)
+                osc.send_message("/input/LookRight", 1)
             time.sleep(duration)
-            osc_client.send_message("/input/Vertical", 0.0)
-            osc_client.send_message("/input/Horizontal", 0.0)
-            osc_client.send_message("/input/LookLeft", 0)
-            osc_client.send_message("/input/LookRight", 0)
+            osc.send_message("/input/Vertical", 0.0)
+            osc.send_message("/input/Horizontal", 0.0)
+            osc.send_message("/input/LookLeft", 0)
+            osc.send_message("/input/LookRight", 0)
         threading.Thread(target=_step, daemon=True).start()
 
     def manual_jump(self):
         def _jump():
             for _ in range(4):
-                osc_client.send_message("/input/Jump", 1)
+                osc.send_message("/input/Jump", 1)
             time.sleep(0.08)
-            osc_client.send_message("/input/Jump", 0)
+            osc.send_message("/input/Jump", 0)
         threading.Thread(target=_jump, daemon=True).start()
 
     # --- 3. CUTE AVATAR ANIMATIONS ---
     def wiggle_tail(self, duration=4.0, speed=0.8):
         def _run():
-            osc_client.send_message("/avatar/parameters/TailWiggleSpeed", float(speed))
-            osc_client.send_message("/avatar/parameters/Toggle/TailWiggle", True)
+            osc.send_message("/avatar/parameters/TailWiggleSpeed", float(speed))
+            osc.send_message("/avatar/parameters/Toggle/TailWiggle", True)
             time.sleep(duration)
-            osc_client.send_message("/avatar/parameters/Toggle/TailWiggle", False)
+            osc.send_message("/avatar/parameters/Toggle/TailWiggle", False)
         threading.Thread(target=_run, daemon=True).start()
 
     def twitch_nose(self, duration=2.5):
         def _run():
-            osc_client.send_message("/avatar/parameters/Toggle/NoseTwitch", True)
+            osc.send_message("/avatar/parameters/Toggle/NoseTwitch", True)
             time.sleep(duration)
-            osc_client.send_message("/avatar/parameters/Toggle/NoseTwitch", False)
+            osc.send_message("/avatar/parameters/Toggle/NoseTwitch", False)
         threading.Thread(target=_run, daemon=True).start()
 
     def trigger_emote(self, emote_id, duration=3.5):
         def _run():
-            osc_client.send_message("/avatar/parameters/VRCEmote", int(emote_id))
+            osc.send_message("/avatar/parameters/VRCEmote", int(emote_id))
             if duration > 0:
                 time.sleep(duration)
-                osc_client.send_message("/avatar/parameters/VRCEmote", 0)
+                osc.send_message("/avatar/parameters/VRCEmote", 0)
         threading.Thread(target=_run, daemon=True).start()
 
     def set_expression(self, mood="smile", duration=3.5):
@@ -371,15 +334,15 @@ class CompanionActions:
                 }
                 active = ft_presets.get(mood.lower(), ft_presets["smile"])
                 for addr, val in active.items():
-                    osc_client.send_message(f"/avatar/parameters/{addr}", float(val))
+                    osc.send_message(f"/avatar/parameters/{addr}", float(val))
                 if duration > 0 and mood.lower() != "neutral":
                     time.sleep(duration)
                     for addr in active:
-                        osc_client.send_message(f"/avatar/parameters/{addr}", 0.0)
+                        osc.send_message(f"/avatar/parameters/{addr}", 0.0)
                 return
 
-            osc_client.send_message("/avatar/parameters/GestureLeft", int(gl))
-            osc_client.send_message("/avatar/parameters/GestureRight", int(gr))
+            osc.send_message("/avatar/parameters/GestureLeft", int(gl))
+            osc.send_message("/avatar/parameters/GestureRight", int(gr))
             try:
                 import follower as _flw
                 _h = getattr(_flw, "hands", None)
@@ -392,8 +355,8 @@ class CompanionActions:
                 pass
             if duration > 0 and (gl != 0 or gr != 0):
                 time.sleep(duration)
-                osc_client.send_message("/avatar/parameters/GestureLeft", 0)
-                osc_client.send_message("/avatar/parameters/GestureRight", 0)
+                osc.send_message("/avatar/parameters/GestureLeft", 0)
+                osc.send_message("/avatar/parameters/GestureRight", 0)
         threading.Thread(target=_run, daemon=True).start()
 
     # --- 4. "CAN I PET YOU?" TIMER & REACTIONS ---
@@ -527,17 +490,9 @@ class CompanionActions:
 
     # --- 5. BACKGROUND OSC SENSOR LISTENER ---
     def _start_osc_listener(self):
-        disp = dispatcher.Dispatcher()
-        disp.map("/avatar/parameters/Headpat", self._handle_headpat)
-        disp.map("/avatar/parameters/Earpull_IsGrabbed", self._handle_earpull)
-        disp.map("/avatar/change", self._on_avatar_change)
-        disp.set_default_handler(self._handle_any_param)
+        osc.subscribe("/avatar/parameters/Headpat", self._handle_headpat)
+        osc.subscribe("/avatar/parameters/Earpull_IsGrabbed", self._handle_earpull)
+        osc.subscribe("/avatar/change", self._on_avatar_change)
+        osc.subscribe("*", self._handle_any_param)
+        osc.start_server()
 
-        def _serve():
-            try:
-                server = osc_server.ThreadingOSCUDPServer(("127.0.0.1", OSC_OUT_PORT), disp)
-                server.serve_forever()
-            except OSError as e:
-                print(f"[actions.py] OSC listener port {OSC_OUT_PORT} busy or unavailable: {e}", flush=True)
-
-        threading.Thread(target=_serve, daemon=True).start()

@@ -6,17 +6,17 @@ import time
 import shutil
 import threading
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
-ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
-LORE_PATH = os.path.join(ROOT_DIR, "lore.txt")
+from paths import CONFIG_PATH, ACTIVE_PROFILE_FILE, LORE_PATH, get_active_config_path
+from config import load_config as _load_config
 AVATARS_PATH = os.path.join(ROOT_DIR, "avatars.json")
+
 
 DEFAULT_CONFIG = {
     "companion_name": "Nova",
@@ -38,18 +38,6 @@ DEFAULT_CONFIG = {
     "wine_prefix": "~/Games/vrchat-alt-prefix",
 }
 
-def _get_active_config_path():
-    if os.path.exists(ACTIVE_PROFILE_FILE):
-        try:
-            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
-                name = os.path.basename(f.read().strip())
-            if name.startswith("config") and name.endswith(".json"):
-                cand = os.path.join(ROOT_DIR, name)
-                if os.path.exists(cand):
-                    return cand
-        except Exception:
-            pass
-    return CONFIG_PATH
 
 DEFAULT_LORE = (
     "You are Nova, a witty, playful, slightly sassy VRChat companion avatar who loves teasing "
@@ -99,8 +87,10 @@ def _bootstrap_workspace():
     if os.path.isdir(src_dir):
         internal_modules = [
             "main.py", "ui.py", "brain.py", "ears.py", "voice.py",
-            "follower.py", "hands.py", "actions.py", "commands.py", "requirements.txt"
+            "follower.py", "hands.py", "actions.py", "commands.py",
+            "paths.py", "osc.py", "requirements.txt",
         ]
+
         for fname in internal_modules:
             root_file = os.path.join(ROOT_DIR, fname)
             src_file = os.path.join(src_dir, fname)
@@ -148,17 +138,6 @@ _log_fp = open(os.path.join(ROOT_DIR, "companion.log"), "w", encoding="utf-8")
 sys.stdout = _TeeLogger(sys.stdout, _log_fp)
 sys.stderr = _TeeLogger(sys.stderr, _log_fp)
 
-
-def _load_config():
-    defaults = dict(DEFAULT_CONFIG)
-    cfg_path = _get_active_config_path()
-    if os.path.exists(cfg_path):
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                defaults.update(json.load(f))
-        except Exception:
-            pass
-    return defaults
 
 
 class CompanionSupervisor:
@@ -224,6 +203,8 @@ class CompanionSupervisor:
         print("[Supervisor]: Refreshing Voice engine...", flush=True)
         if getattr(follower, "VOICE_AVAILABLE", False):
             try:
+                if hasattr(follower.voice, "stop_speaking"):
+                    follower.voice.stop_speaking()
                 import importlib
                 importlib.reload(follower.voice)
             except Exception as e:

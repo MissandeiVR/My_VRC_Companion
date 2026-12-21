@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 echo ==================================================
-echo    My VRC Companion v2.30 - Opening Dashboard...
+echo    My VRC Companion v2.3.1 - Opening Dashboard...
 echo ==================================================
 
 if not exist venv\Scripts\activate.bat (

@@ -1,6 +1,6 @@
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
-
+import osc
 import gc
 import json
 import struct
@@ -10,45 +10,12 @@ import time
 import random
 import threading
 import subprocess
-from pythonosc.udp_client import SimpleUDPClient
-from pythonosc.dispatcher import Dispatcher
-from pythonosc.osc_server import ThreadingOSCUDPServer
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR
-ACTIVE_PROFILE_FILE = os.path.join(ROOT_DIR, ".active_profile")
+from config import load_config as _load_config
+from logger import get_logger
+import vr_tracker
 
-
-def _get_active_config_path():
-    if os.path.exists(ACTIVE_PROFILE_FILE):
-        try:
-            with open(ACTIVE_PROFILE_FILE, "r", encoding="utf-8") as f:
-                name = os.path.basename(f.read().strip())
-            if name.startswith("config") and name.endswith(".json"):
-                cand = os.path.join(ROOT_DIR, name)
-                if os.path.exists(cand):
-                    return cand
-        except Exception:
-            pass
-    return os.path.join(ROOT_DIR, "config.json")
-
-
-def _load_config():
-    defaults = {
-        "osc_send_port": 9010,
-        "osc_recv_port": 9011,
-        "low_ram_mode": False,
-        "pet_wait_seconds": 18.0,
-    }
-    cfg_path = _get_active_config_path()
-    if os.path.exists(cfg_path):
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                defaults.update(json.load(f))
-        except Exception:
-            pass
-    return defaults
-
+log = get_logger("follower")
 
 
 try:
@@ -80,9 +47,6 @@ try:
 except Exception:
     CompanionHands = None
     HANDS_AVAILABLE = False
-
-_cfg = _load_config()
-osc = SimpleUDPClient("127.0.0.1", int(_cfg.get("osc_send_port", 9010)))
 
 SPEAK_MODES = ["AUTO", "BOTH", "TTT"]
 mode_idx = 0
@@ -190,12 +154,15 @@ class DirectWindowCapture:
                 return None, None
 
         try:
-            wids = subprocess.check_output(["xdotool", "search", "--name", "^VRChat$"], stderr=subprocess.DEVNULL).decode().split()
+            root_out = subprocess.check_output(["xprop", "-root", "_NET_CLIENT_LIST"], stderr=subprocess.DEVNULL).decode()
+            wids = [w.strip().rstrip(",") for w in root_out.split("#")[-1].split() if w.strip().startswith("0x")]
             if not wids:
                 return None, None
             best = None
             for wid in wids:
                 out = subprocess.check_output(["xwininfo", "-id", wid], stderr=subprocess.DEVNULL).decode()
+                if 'xwininfo: Window id:' not in out or '"VRChat"' not in out:
+                    continue
                 info = {}
                 for line in out.splitlines():
                     line = line.strip()
@@ -213,6 +180,7 @@ class DirectWindowCapture:
             return best if best else (None, None)
         except Exception:
             return None, None
+
 
     def _grab_win32(self, hwnd, geom):
         import ctypes
@@ -338,32 +306,19 @@ class DirectWindowCapture:
 
 
 def set_alt_face(fkey, duration=4.0):
+    """Triggers facial expressions (F1..F8 -> GestureRight 0..7) strictly via VRChat OSC."""
     if not faces_enabled:
         return
+    fmap = {"F1": 0, "F2": 1, "F3": 2, "F4": 3, "F5": 4, "F6": 5, "F7": 6, "F8": 7}
+    code = fmap.get(str(fkey).upper().strip(), 0)
     def _face():
         try:
-            wids = subprocess.check_output(["xdotool", "search", "--name", "^VRChat$"], stderr=subprocess.DEVNULL).decode().split()
-            if not wids:
-                return
-            def _win_width(wid):
-                out = subprocess.check_output(["xwininfo", "-id", wid], stderr=subprocess.DEVNULL).decode()
-                for line in out.splitlines():
-                    if "Width:" in line:
-                        return int(line.split(":")[1].strip())
-                return 99999
-            target_wid = min(wids, key=_win_width)
-            prev_wid = subprocess.check_output(["xdotool", "getactivewindow"], stderr=subprocess.DEVNULL).decode().strip()
-            subprocess.run(["xdotool", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if os.name != "nt" and __import__("shutil").which("xdotool") else None
-            if prev_wid and prev_wid != target_wid:
-                subprocess.run(["xdotool", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if os.name != "nt" and __import__("shutil").which("xdotool") else None
-            if fkey != "F1" and duration > 0:
+            osc.send_param("/avatar/parameters/GestureRight", int(code))
+            if code != 0 and duration > 0:
                 time.sleep(duration)
-                prev_wid = subprocess.check_output(["xdotool", "getactivewindow"], stderr=subprocess.DEVNULL).decode().strip()
-                subprocess.run(["xdotool", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if os.name != "nt" and __import__("shutil").which("xdotool") else None
-                if prev_wid and prev_wid != target_wid:
-                    subprocess.run(["xdotool", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if os.name != "nt" and __import__("shutil").which("xdotool") else None
+                osc.send_param("/avatar/parameters/GestureRight", 0)
         except Exception as e:
-            print(f"[Face Expression Error]: {e}", flush=True)
+            print(f"[Face Expression OSC]: {e}", flush=True)
     threading.Thread(target=_face, daemon=True).start()
 
 
@@ -568,10 +523,15 @@ def handle_input_text(text):
         set_explore_mode(True)
         return
 
-    if any(w in lower for w in ["stay", "wait", "stop", "freeze", "hold on", "don't move", "dont move"]):
+    if any(w in lower for w in ["stay", "wait", "stop", "freeze", "hold on", "don't move", "dont move", "quiet", "hush"]):
         stay_put = True
         explore_mode = False
-        react_event("Your best friend told you to stay right where you are. Give a short sassy agreement.", "Fine, I will stay right here!", priority="chat")
+        osc.send_message("/input/LookLeft", 0)
+        osc.send_message("/input/LookRight", 0)
+        osc.send_message("/input/Vertical", 0.0)
+        if VOICE_AVAILABLE and hasattr(voice, "stop_speaking"):
+            voice.stop_speaking()
+        say_line(random.choice(["Got it!", "Understood!", "Okay, stopping!", "Alright, holding here!"]), priority="chat")
         return
 
     if any(w in lower for w in ["follow them", "lock target", "in front of you", "new target", "follow this person"]):
@@ -582,9 +542,13 @@ def handle_input_text(text):
     if any(w in lower for w in ["follow", "come", "come back", "let's go", "lets go", "with me"]):
         stay_put = False
         explore_mode = False
+        osc.send_message("/input/LookLeft", 0)
+        osc.send_message("/input/LookRight", 0)
+        if VOICE_AVAILABLE and hasattr(voice, "stop_speaking"):
+            voice.stop_speaking()
         if actions and actions.current_posture != "stand":
             actions.stand(resume_tracking=True)
-        react_event("Your best friend told you to follow them again. Give a short playful reply.", "Alright, right behind you!", priority="chat")
+        say_line(random.choice(["Coming back!", "On my way!", "Right behind you!"]), priority="chat")
         return
 
     if any(w in lower for w in ["where are you", "are you stuck", "where did you go"]):
@@ -697,15 +661,10 @@ def _on_vrc_chatbox(address, *args):
             handle_input_text(msg)
 
 
-try:
-    _disp = Dispatcher()
-    _disp.map("/chatbox/input", _on_vrc_chatbox)
-    _osc_srv = ThreadingOSCUDPServer(("127.0.0.1", 9001), _disp)
-    threading.Thread(target=_osc_srv.serve_forever, daemon=True).start()
-except Exception as e:
-    print(f"[OSC Ears Warning]: Could not bind port 9001 ({e})", flush=True)
+osc.subscribe("/chatbox/input", _on_vrc_chatbox)
+osc.start_server()
+vr_tracker.init_vr_tracker()
 hands = CompanionHands() if HANDS_AVAILABLE else None
-
 
 def on_voice_heard(spoken_text):
     if not ears_muted:
@@ -827,10 +786,13 @@ def run_vision_loop(stop_event=None):
                     break
                 continue
 
-            ret, raw_frame = cap.read()
+            try:
+                ret, raw_frame = cap.read()
+            except Exception:
+                ret, raw_frame = False, None
             if not ret or raw_frame is None:
                 blank = np.zeros((360, 640, 3), dtype=np.uint8)
-                cv2.putText(blank, "WAITING FOR VRCHAT WINDOW...", (140, 180), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 220, 255), 2)
+                cv2.putText(blank, "WAITING FOR VRCHAT WINDOW...", (140, 180), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
                 latest_frame = blank
                 time.sleep(0.1)
                 if False:
@@ -959,16 +921,18 @@ def run_vision_loop(stop_event=None):
                     _explore_turn_dir = random.choice([-1, 1])
                     turn_override_until = now + random.uniform(0.55, 1.15)
                     _next_explore_turn = now + random.uniform(4.0, 7.5)
+                is_speaking = VOICE_AVAILABLE and hasattr(voice, "is_speaking_now") and voice.is_speaking_now()
                 if now >= _next_explore_comment and BRAIN_AVAILABLE and latest_frame is not None:
-                    _next_explore_comment = now + 22.0
-                    def _explore_look():
-                        desc = brain.ask_vision(clean_frame if clean_frame is not None else latest_frame, "what interesting thing do you see while exploring")
-                        if desc and explore_mode:
-                            say_line(desc, priority="chat")
-                    threading.Thread(target=_explore_look, daemon=True).start()
+                    if is_speaking:
+                        _next_explore_comment = now + 15.0
+                    else:
+                        _next_explore_comment = now + random.uniform(60.0, 90.0)    
+                        def _explore_look():
+                            desc = brain.ask_vision(clean_frame if clean_frame is not None else latest_frame, "what interesting thing do you see while exploring")
+                            if desc and explore_mode and not (VOICE_AVAILABLE and hasattr(voice, "is_speaking_now") and voice.is_speaking_now()):
+                                say_line(desc, priority="chat")
+                        threading.Thread(target=_explore_look, daemon=True).start()
                 cv2.putText(frame, "EXPLORING ROOM... (SAY 'COME BACK' TO STOP)", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (255, 200, 0), 2)
-            else:
-                cv2.putText(frame, "CLICK TARGET TO LOCK | VOICE & /COMMANDS READY", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 220, 255), 2)
 
             if move > 0.1 and frame_count % 10 == 0:
                 gray_small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (64, 36))
