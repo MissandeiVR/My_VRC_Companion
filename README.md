@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" alt="My VRC Companion — 100% Offline Embodied Digital Being Companion for VRChat via Official OSC" width="100%" />
+  <img src="assets/banner.jpg" alt="My VRC Companion — 100% Offline Embodied Digital Being Companion for VRChat via Official OSC" width="100%" />
 </p>
 My VRC Companion v2.3.2
 
