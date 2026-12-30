@@ -1,4 +1,4 @@
-My VRC Companion v2.3.1
+My VRC Companion v2.3.2
 
 [![CodeQL](https://github.com/MissandeiVR/My_VRC_Companion/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/MissandeiVR/My_VRC_Companion/actions/workflows/github-code-scanning/codeql)
 
@@ -30,6 +30,13 @@ Disclaimer & Terms Compliance
 
 What's New
 
+v2.3.2
+* **100% Offline Speech-to-Text (`ears.py` & `config.py`):** Replaced default online Google speech recognition with local CPU **`ctranslate2` Whisper** (`base.en` / `tiny.en`) using OpenAI's cached `mel_filters.npz` lookup table, with an optional **Allow Online Speech Fallback** toggle in **Personality & Audio** (off by default).
+* **Voice Interrupt & Anti-Hallucination Guards (`ears.py`):** Added a `4.0s` max-utterance cap, stale-audio timestamp filtering after priority `"stop"` / `"come back"` / `"stay"` interrupts, and breath/punctuation hallucination guards.
+* **Reliable Object Grab & Release (`hands.py`):** Added automatic grab-latch reset (`drop()` + `0.35s` settle) before holding `/input/GrabRight = 1` on `"pick this up"` so stolen or manually dropped items never leave her hand stuck.
+* **Target Recalibration & Explore Mode Fixes (`follower.py`):** Added the **`"that's not me"`** (`"wrong person"` / `"recalibrate"`) command to clear drifted locks and re-scan dead-center, cleared stuck locks on `"go explore"` and `"stop"` / `"stay"`, fixed `"turn around"` 180° spins while locked onto a target, and enabled two-way turning during Explore Mode.
+* **Vision Gibberish Safeguard (`brain.py`):** Added `repeat_penalty: 1.35` and an English ASCII letter count check to `ask_vision()` so `moondream` never outputs repeating non-English gibberish on dark or blurry frames.
+* **Setup, Linux Ollama Installer & Updater Hardening (`ui.py` & `requirements.txt`):** Added the 1-click **Install Offline Whisper** button and status badge in **Setup & Drivers**, updated the Linux Ollama installer to install into `~/.local/bin/ollama`, prioritized `.zip` release assets in the updater, and added an `ALLOWED_UPDATE_HOSTS` HTTPS domain allowlist check.
 
 v2.3.1
 
@@ -78,7 +85,8 @@ v2.1-beta
 
 5. Built-In Commands & Voice Triggers
 
-• Movement & Tracking: Click your avatar on the dashboard video feed to lock target, or say "Follow me", "Stay here", "Look at me", "180", "Back up".
+
+• Movement & Tracking: Click your avatar on the dashboard video feed to lock target, or say "Follow me", "Stay here", "Go explore", "That's not me" (recalibrate target), "Turn around" / "180", "Look at me", "Back up".
 • Postures & Interactions: "Sit down", "Lay down", "Stand up", "Can I pet you?", "Wave", "Dance", "Jump".
 • Hands & Gestures (hands.py): "Pick that up" / "Grab that", "Drop it" / "Let go", "Interact" / "Press that", "Peace sign", "Thumbs up", "Point at", "Finger gun".
 • Vision & Memory: "What do you see?", "Where are you?"

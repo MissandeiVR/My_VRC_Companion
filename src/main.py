@@ -6,7 +6,7 @@ import time
 import shutil
 import threading
 
-APP_VERSION = "2.3.1"
+APP_VERSION = "2.3.2"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR) if os.path.basename(BASE_DIR) == "src" else BASE_DIR

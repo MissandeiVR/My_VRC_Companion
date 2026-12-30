@@ -180,7 +180,7 @@ def ask_vision(frame_bgr, question="Describe what you see in front of you or rea
                     ],
                     "stream": False,
                     "keep_alive": 0 if cfg.get("low_ram_mode", False) else "60s",
-                    "options": {"num_predict": 75, "temperature": 0.6, "num_gpu": 0},
+                    "options": {"num_predict": 75, "temperature": 0.5, "repeat_penalty": 1.35, "num_gpu": 0},
                 },
                 timeout=90.0,
             )
@@ -191,8 +191,8 @@ def ask_vision(frame_bgr, question="Describe what you see in front of you or rea
             if raw_desc.lower().startswith(prefix.lower()):
                 raw_desc = raw_desc[len(prefix):]
                 break
-        clean_alpha = "".join(c for c in raw_desc if c.isalnum())
-        if len(clean_alpha) < 3:
+        ascii_letters = sum(1 for c in raw_desc if "a" <= c.lower() <= "z")
+        if ascii_letters < 4:
             return "Hmm, I see a blurry scene in front of me!"
         if "read" in q_lower:
             return f"It looks like it says: {raw_desc}"

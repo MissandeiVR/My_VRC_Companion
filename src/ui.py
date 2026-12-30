@@ -11,6 +11,8 @@ import threading
 import webbrowser
 import urllib.parse
 import urllib.request
+import importlib.util
+
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import cv2
 
@@ -171,18 +173,22 @@ def _check_driver_status():
         "items": [],
     }
 
-    ollama_ok = shutil.which("ollama") is not None
-    if not ollama_ok and not is_linux:
+    local_ollama = os.path.expanduser("~/.local/bin/ollama")
+    ollama_bin = shutil.which("ollama") or (local_ollama if (is_linux and os.path.exists(local_ollama)) else "")
+    if not ollama_bin and not is_linux:
         win_ollama = os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")
-        ollama_ok = os.path.exists(win_ollama)
+        if os.path.exists(win_ollama):
+            ollama_bin = win_ollama
+    ollama_ok = bool(ollama_bin)
 
     models_out = ""
     if ollama_ok:
         try:
-            cmd_bin = shutil.which("ollama") or os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")
-            models_out = subprocess.check_output([cmd_bin, "list"], stderr=subprocess.DEVNULL, text=True, timeout=5)
+            models_out = subprocess.check_output([ollama_bin, "list"], stderr=subprocess.DEVNULL, text=True, timeout=5)
         except Exception:
             models_out = ""
+
+    whisper_ok = importlib.util.find_spec("ctranslate2") is not None
 
     status["items"].append({
         "id": "ollama",
@@ -201,6 +207,12 @@ def _check_driver_status():
         "name": "Vision Model (moondream)",
         "installed": "moondream" in models_out,
         "detail": "Installed" if "moondream" in models_out else "Missing (~1.7 GB download)",
+    })
+    status["items"].append({
+        "id": "whisper",
+        "name": "Offline Whisper Hearing (Local CPU)",
+        "installed": whisper_ok,
+        "detail": "Installed (100% offline speech-to-text)" if whisper_ok else "Missing (~150 MB install — needed for 100% offline voice)",
     })
 
     if is_linux:
@@ -309,9 +321,14 @@ def _run_setup_action(action, extra=""):
                 )
             return True, "PipeWire Alt_Ears_Sink & Alt_Virtual_Mic created and saved permanently!"
 
+        elif action == "install_whisper":
+            subprocess.run([sys.executable, "-m", "pip", "install", "ctranslate2", "huggingface-hub", "tokenizers"], check=True)
+            return True, "Installed Offline Whisper cleanly! Click Restart Ears to activate."
+
         elif action == "pull_models":
+            local_ollama = os.path.expanduser("~/.local/bin/ollama")
             cmd_bin = shutil.which("ollama") or (
-                "" if is_linux else os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")
+                local_ollama if is_linux else os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")
             )
             if not cmd_bin or not os.path.exists(cmd_bin):
                 return False, "Ollama is not installed yet. Install Ollama first!"
@@ -321,12 +338,16 @@ def _run_setup_action(action, extra=""):
 
         elif action == "install_ollama":
             if is_linux:
-                subprocess.Popen(["bash", "-c", "curl -fsSL https://ollama.com | sh"])
-                return True, "Running official Ollama Linux installer in background..."
+                dl_url = "https://ollama.com" + "/download/ollama-linux-amd64.tar.zst"
+                install_cmd = (
+                    f'mkdir -p "$HOME/.local" && '
+                    f'curl -fL "{dl_url}" | tar --zstd -xf - -C "$HOME/.local"'
+                )
+                subprocess.Popen(["bash", "-c", install_cmd])
+                return True, "Downloading official Ollama Linux bundle into ~/.local in background — click Refresh Status in ~1 minute!"
             else:
                 subprocess.Popen(["winget", "install", "-e", "--id", "Ollama.Ollama", "--accept-package-agreements", "--accept-source-agreements"])
                 return True, "Launched winget installer for Ollama — follow any Windows prompt!"
-
 
         elif action == "install_win_driver" and not is_linux:
             pkg = "VB-Audio.Voicemeeter" if extra == "voicemeeter" else "VB-Audio.Cable"
@@ -437,7 +458,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>My VRC Companion v2.3.1</title>
+<title>My VRC Companion v2.3.2</title>
 <style>
   body { background:#18191c; color:#e6e6e6; font-family:system-ui,sans-serif; margin:0; padding:14px; }
   .top { display:flex; justify-content:space-between; align-items:center; background:#202225; padding:10px 16px; border-radius:8px; margin-bottom:12px; }
@@ -604,6 +625,7 @@ HTML_PAGE = """<!DOCTYPE html>
       </div>
 
       <label><input type="checkbox" id="lowram" style="width:auto;" /> 8 GB Low-RAM Mode (Unload models immediately)</label>
+      <label style="display:block; margin-top:4px;"><input type="checkbox" id="onlineStt" style="width:auto;" /> Allow Online Speech Fallback (Google — off by default for 100% offline mode)</label>
       <h3 style="margin-top:10px;">Personality & Lore (lore.txt)</h3>
       <textarea id="loreBox" rows="5"></textarea>
       <button class="primary" onclick="saveConfig()">Save Identity, Audio & Personality</button>
@@ -622,15 +644,16 @@ HTML_PAGE = """<!DOCTYPE html>
 
     <div class="card" id="linuxSetupCard" style="display:none;">
       <h3>1-Click Linux / Bazzite Setup</h3>
-      <button class="success" onclick="runSetup('setup_pipewire')">Setup PipeWire Virtual Sinks (Alt_Ears_Sink & Alt_Virtual_Mic)</button>
       <button class="primary" onclick="runSetup('install_ollama')">Install Ollama Engine</button>
       <button class="primary" onclick="runSetup('pull_models')">Pull AI Models (llama3.2:1b + moondream)</button>
+      <button class="success" onclick="runSetup('install_whisper')">Install Offline Whisper (Local Speech-to-Text)</button>
     </div>
 
     <div class="card" id="winSetupCard" style="display:none;">
       <h3>1-Click Windows Setup</h3>
       <button class="primary" onclick="runSetup('install_ollama')">Install Ollama Engine (winget)</button>
       <button class="primary" onclick="runSetup('pull_models')">Pull AI Models (llama3.2:1b + moondream)</button>
+      <button class="success" onclick="runSetup('install_whisper')">Install Offline Whisper (Local Speech-to-Text)</button>
       <div style="margin-top:8px;">
         <label>Choose Windows Virtual Audio Driver:</label>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -658,7 +681,7 @@ HTML_PAGE = """<!DOCTYPE html>
         Checks <b>MissandeiVR/My_VRC_Companion</b> on GitHub for newer releases without overwriting your <code>config.json</code>, <code>lore.txt</code>, or <code>avatars.json</code>.
       </p>
       <button class="primary" id="btnCheckUpd" onclick="checkAppUpdate()">Check for App Updates</button>
-      <span id="updStatusText" style="margin-left:10px; font-size:13px; color:#b9bbbe;">Current version: v2.3.1</span>
+      <span id="updStatusText" style="margin-left:10px; font-size:13px; color:#b9bbbe;">Current version: v2.3.2</span>
     </div>
   </div>
 
@@ -818,6 +841,7 @@ async function loadConfig() {
   document.getElementById('monMic').checked = !!d.monitor_mic;
   document.getElementById('monTts').checked = !!d.monitor_tts;
   document.getElementById('lowram').checked = !!d.low_ram_mode;
+  document.getElementById('onlineStt').checked = !!d.allow_online_stt_fallback;  
   document.getElementById('loreBox').value = d.lore || '';
 }
 async function switchProfile() {
@@ -853,6 +877,7 @@ async function saveConfig() {
     monitor_mic: document.getElementById('monMic').checked,
     monitor_tts: document.getElementById('monTts').checked,
     low_ram_mode: document.getElementById('lowram').checked,
+    allow_online_stt_fallback: document.getElementById('onlineStt').checked,
     lore: document.getElementById('loreBox').value
   });
   alert('Identity, locked audio routing & personality saved!');
@@ -953,7 +978,7 @@ setInterval(async () => {
   try {
     const r = await fetch('/api/status');
     const d = await r.json();
-    document.getElementById('statusBar').innerText = `${d.name} v${d.version || '2.3.1'} | Status: ${d.status} | Voice: ${d.mode} | Ears: ${d.ears} | RAM: ${d.ram} MB`;
+    document.getElementById('statusBar').innerText = `${d.name} v${d.version || '2.3.2'} | Status: ${d.status} | Voice: ${d.mode} | Ears: ${d.ears} | RAM: ${d.ram} MB`;
   } catch(e) {}
   try {
     const lr = await fetch('/api/logs');
@@ -972,7 +997,7 @@ setInterval(async () => {
 
 def launch_dashboard(follower_mod, supervisor):
     act = getattr(follower_mod, "actions", None)
-    cur_ver = getattr(supervisor, "app_version", "2.3.1")
+    cur_ver = getattr(supervisor, "app_version", "2.3.2")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -990,7 +1015,7 @@ def launch_dashboard(follower_mod, supervisor):
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/":
                 cfg = _load_config()
-                page = HTML_PAGE.replace("My VRC Companion v2.3.1", f"{cfg.get('companion_name', 'Nova')} — My VRC Companion v{cur_ver}").encode("utf-8")
+                page = HTML_PAGE.replace("My VRC Companion v2.3.2", f"{cfg.get('companion_name', 'Nova')} — My VRC Companion v{cur_ver}").encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(page)))
@@ -1195,6 +1220,7 @@ def launch_dashboard(follower_mod, supervisor):
                 cfg["monitor_mic"] = bool(body.get("monitor_mic", False))
                 cfg["monitor_tts"] = bool(body.get("monitor_tts", False))
                 cfg["low_ram_mode"] = bool(body.get("low_ram_mode", False))
+                cfg["allow_online_stt_fallback"] = bool(body.get("allow_online_stt_fallback", False))
                 _save_config(cfg)
                 with open(LORE_PATH, "w", encoding="utf-8") as f:
                     f.write(body.get("lore", "").strip() + "\n")

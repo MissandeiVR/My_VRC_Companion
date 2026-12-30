@@ -65,11 +65,15 @@ _next_explore_comment = 0.0
 
 
 def set_explore_mode(enabled):
-    global explore_mode, stay_put, is_parked, _next_explore_turn, _next_explore_comment
+    global explore_mode, stay_put, is_parked, target_hsv, is_turning, is_scanning, _next_explore_turn, _next_explore_comment
     explore_mode = bool(enabled)
     if explore_mode:
         stay_put = False
         is_parked = False
+        target_hsv = None
+        is_turning = False
+        is_scanning = False
+
         _next_explore_turn = time.time() + random.uniform(3.5, 6.5)
         _next_explore_comment = time.time() + 10.0
         if actions and actions.current_posture != "stand":
@@ -429,7 +433,7 @@ _last_crowd_react_time = 0.0
 
 
 def handle_input_text(text):
-    global scan_stop_turn_until, back_up_until, turn_override_until, prev_gray_small, stuck_frames, explore_mode, _explore_turn_dir, _next_explore_turn, _next_explore_comment
+    global stay_put, target_hsv, is_turning, is_scanning, auto_lock_center, faces_enabled, mode_idx, scan_stop_turn_until, back_up_until, turn_override_until, prev_gray_small, stuck_frames, explore_mode, _explore_turn_dir, _next_explore_turn, _next_explore_comment
     raw_txt = text.strip()
     lower = raw_txt.lower().strip(".,!?")
 
@@ -519,13 +523,32 @@ def handle_input_text(text):
         react_event("Your best friend asked you to look happy. Give a short cheerful reply!", "Yay! *smiles brightly*", priority="chat")
         return
 
-    if any(w in lower for w in ["/explore", "go explore", "explore around", "wander around", "look around the room"]):
+    if any(w in lower for w in ["/explore", "go explore", "explorer", "explore around", "wander around", "look around the room"]):
         set_explore_mode(True)
+        return
+    
+    if any(w in lower for w in ["that's not me", "thats not me", "not me", "wrong person", "recalibrate", "lose focus", "lost me"]):
+        target_hsv = None
+        stay_put = False
+        explore_mode = False
+        is_turning = False
+        is_scanning = True
+        auto_lock_center = True
+        scan_stop_turn_until = time.time() + 1.2
+        osc.send_message("/input/LookLeft", 0)
+        osc.send_message("/input/LookRight", 0)
+        osc.send_message("/input/Vertical", 0.0)
+        say_line("Oops, sorry! Let me re-focus on you!", priority="chat")
         return
 
     if any(w in lower for w in ["stay", "wait", "stop", "freeze", "hold on", "don't move", "dont move", "quiet", "hush"]):
         stay_put = True
         explore_mode = False
+        target_hsv = None
+        is_turning = False
+        is_scanning = False
+        scan_stop_turn_until = 0.0
+        turn_override_until = 0.0
         osc.send_message("/input/LookLeft", 0)
         osc.send_message("/input/LookRight", 0)
         osc.send_message("/input/Vertical", 0.0)
@@ -582,9 +605,15 @@ def handle_input_text(text):
         react_event("Your best friend asked you to step back and give them personal space. Give a short sassy reply.", "Alright, alright, stepping back!", priority="chat")
         return
 
-    if "180" in lower or "flip around" in lower:
+    if any(w in lower for w in ["180", "flip around", "turn around", "spin around"]):
         turn_override_until = time.time() + 1.55
         react_event("Your best friend asked you to do a full 180 turn. Give a short playful reply.", "Doing a full 180!", priority="chat")
+        return
+
+    if any(w in lower for w in ["look at me", "over here", "face me", "unstuck"]):
+        back_up_until = time.time() + 0.45
+        scan_stop_turn_until = time.time() + 3.2
+        react_event("Your best friend told you to look at them and turn around. Give a short playful reply.", "Turning to look at you!", priority="chat")
         return
 
     if any(w in lower for w in ["look at me", "turn around", "over here", "face me", "unstuck"]):
@@ -960,9 +989,10 @@ def run_vision_loop(stop_event=None):
                     look_left = 0
 
             if time.time() < turn_override_until:
-                look_left = 0
-                look_right = 1
+                look_left = 1 if (explore_mode and _explore_turn_dir < 0) else 0
+                look_right = 0 if (explore_mode and _explore_turn_dir < 0) else 1
                 move = 0.0
+
 
             ear_status = "MUTED" if ears_muted else "ON"
             face_status = "ON" if faces_enabled else "OFF"

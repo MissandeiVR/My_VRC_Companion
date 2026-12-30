@@ -99,19 +99,6 @@ class CompanionHands:
         return True
 
 
-    def grab(self, hand="right"):
-        """Triggers Grab/Fist strictly via VRChat OSC (zero desktop mouse or window focus calls)."""
-        self.holding_item = True
-        self.set_gesture("grab", hand=hand, duration=0)
-        if hand in ("right", "both"):
-            osc.send_input("/input/GrabRight", 1)
-            osc.send_param("/avatar/parameters/GrabRight", True)
-        if hand in ("left", "both"):
-            osc.send_input("/input/GrabLeft", 1)
-            osc.send_param("/avatar/parameters/GrabLeft", True)
-        print(f"[Hands OSC]: Grab triggered ({hand}).", flush=True)
-        return True
-
     def drop(self, hand="right"):
         """Releases Grab/Fist strictly via VRChat OSC."""
         self.holding_item = False
@@ -131,19 +118,22 @@ class CompanionHands:
         print(f"[Hands OSC]: Drop triggered ({hand}).", flush=True)
         return True
 
-    def interact(self, hand="right"):
-        """Triggers Use/Interact strictly via VRChat OSC."""
-        self.set_gesture("point", hand=hand, duration=1.5)
+    def grab(self, hand="right"):
+        """Resets any stuck grab latch first, then holds Grab/Fist via VRChat OSC until dropped."""
+        self.drop(hand=hand)
+        time.sleep(0.35)
+        self.holding_item = True
+        self.set_gesture("grab", hand=hand, duration=0)
         if hand in ("right", "both"):
-            osc.send_input("/input/UseRight", 1)
-            time.sleep(0.1)
-            osc.send_input("/input/UseRight", 0)
+            osc.send_input("/input/GrabRight", 1)
+            osc.send_param("/avatar/parameters/GrabRight", True)
         if hand in ("left", "both"):
-            osc.send_input("/input/UseLeft", 1)
-            time.sleep(0.1)
-            osc.send_input("/input/UseLeft", 0)
-        print(f"[Hands OSC]: Interact triggered ({hand}).", flush=True)
+            osc.send_input("/input/GrabLeft", 1)
+            osc.send_param("/avatar/parameters/GrabLeft", True)
+        print(f"[Hands OSC]: Grab held ({hand}).", flush=True)
         return True
+
+
 
 
     # --- [DEV NOTE / EASTER EGG]: Future OpenVR Virtual Hand Hooks (v2.2+) ---
