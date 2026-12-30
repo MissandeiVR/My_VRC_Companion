@@ -1,7 +1,9 @@
 <p align="center">
   <img src="assets/banner.jpg" alt="My VRC Companion — 100% Offline Embodied Digital Being Companion for VRChat via Official OSC" width="100%" />
 </p>
-My VRC Companion v2.3.2
+
+# My VRC Companion v2.3.2
+
 
 [![CodeQL](https://github.com/MissandeiVR/My_VRC_Companion/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/MissandeiVR/My_VRC_Companion/actions/workflows/github-code-scanning/codeql)
 
